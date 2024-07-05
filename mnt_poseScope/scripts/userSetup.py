@@ -4,7 +4,7 @@ import maya.mel as mel
 import mnt_poseScopeShelf
 
 importlib.reload(mnt_poseScopeShelf)
-
+import mnt_vpIconbar as vpib
 
 try:
     cmds.loadPlugin('mnt_locator.py')
@@ -28,10 +28,10 @@ def addCustomToolBoxButtons():
     gToolBox = mel.eval('$tmpVar=$gToolBox')
     iconPath = cmds.getModulePath(moduleName = 'mnt_poseScope') + '/icons/mntShelf/'
 
-    if cmds.symbolCheckBox('mnt_poseTool', q = True, ex =True) == True:
+    '''if cmds.symbolCheckBox('mnt_poseTool', q = True, ex =True) == True:
         cmds.deleteUI('mnt_poseTool')
     cmds.symbolCheckBox('mnt_poseTool', i = iconPath + 'mnt_poseTool.png', w = 36, h = 36, p = gToolBox,\
-        onCommand = 'import mnt_poseTool as mnt_poseTool\nimportlib.reload(mnt_poseTool)\nposeTool = mnt_poseTool.mnt_DynSelection()', offCommand = 'poseTool.__del__()')
+        onCommand = 'import mnt_poseTool as mnt_poseTool\nimportlib.reload(mnt_poseTool)\nposeTool = mnt_poseTool.mnt_DynSelection()', offCommand = 'poseTool.__del__()')'''
 
     if cmds.symbolButton('toggleShelf', q = True, ex =True) == True:
         cmds.deleteUI('toggleShelf')
@@ -42,4 +42,8 @@ def addCustomToolBoxButtons():
     cmds.symbolButton('toggleCommandLine', i = iconPath + 'mnt_toggleCommandLine.png', w = 36, h = 12, p = gToolBox, c = 'mel.eval(\'ToggleCommandLine;\')')
 
 cmds.evalDeferred('addCustomToolBoxButtons()')
+# ______________________________
+
+# Adds viewport icon bar buttons
+cmds.evalDeferred('import importlib\nimport mnt_vpIconbar as vpib\nimportlib.reload(vpib)\niconBar = vpib.Mnt_vpIconBar()\niconBar.add_ctls_to_all_panels()', lp = True)
 # ______________________________
