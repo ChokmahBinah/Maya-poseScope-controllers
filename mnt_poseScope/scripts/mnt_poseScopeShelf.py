@@ -38,19 +38,23 @@ class _shelf():
         else:
             cmds.shelfLayout(self.name, p = "ShelfLayout")
 
-    def addButton(self, label, icon = "pythonFamily.png", ann = _null, enable = _null, command = _null, doubleCommand = _null):
-        '''Adds a shelf button with the specified label, command, double click command and image.'''
+    def addButton(self, label, icon = "pythonFamily.png", hiIcon = 'pythonFamily.png', ann = _null, enable = _null, command = _null, doubleCommand = _null):
         cmds.setParent(self.name)
         if icon:
             icon = self.iconPath + icon
-        cmds.shelfButton(width = 32, height = 32, image = icon, l = label, en = enable, command = command, dcc = doubleCommand, imageOverlayLabel=label, olb=self.labelBackground, olc=self.labelColor,\
+        if hiIcon:
+            hiIcon = self.iconPath + hiIcon
+        else:
+            hiIcon = self.iconPath + icon
+
+        cmds.shelfButton(width = 32, height = 32, image = icon, hi = hiIcon, l = label, en = enable, command = command, dcc = doubleCommand, imageOverlayLabel=label, olb=self.labelBackground, olc=self.labelColor,\
                         ann = ann)
     
-    def addSymbolCheckBox(self, icon = 'pythonFamily.png', ann = _null, enable = _null, onCommand = _null, offCommand = _null):
+    def addSymbolCheckBox(self, name = _null, icon = 'pythonFamily.png', ann = _null, enable = _null, onCommand = _null, offCommand = _null):
         cmds.setParent(self.name)
         if icon:
             icon = self.iconPath + icon
-        cmds.symbolCheckBox(self, width = 32, height = 32, nbg = True, image = icon, en = enable, onCommand = onCommand, offCommand = offCommand)
+        cmds.iconTextCheckBox(name, width = 32, height = 32, nbg = True, image = icon, en = enable, onCommand = onCommand, offCommand = offCommand)
 
     def addMenuItem(self, parent, label, enable = _null, command = _null, icon = ""):
         if icon:
@@ -67,17 +71,16 @@ class _shelf():
 
 class MntCustomShelf(_shelf):
     def build(self):
-        crScriptPath = cmds.getModulePath(moduleName = 'mnt_poseScope') + '/scripts/'
+        '''self.addButton(label = '', icon = 'mntController.png', enable = True, ann = 'Create Mnt Locator Node', command = 'cmds.createNode(\'mnt_locator\')')'''
 
-        self.addButton(label = '', icon = 'mntController.png', enable = True, ann = 'Create Mnt Locator Node', command = 'cmds.createNode(\'mnt_locator\')')
-
-        self.addButton(label = '', icon = 'mnt_poseScopeEditor.png', enable = True, command = 'import mnt_poseScopeUI\nposeScopeUI = mnt_poseScopeUI.mnt_poseScopeUI()',\
+        self.addButton(label = '', icon = 'mnt_poseScopeEditor.png', hiIcon = 'mnt_poseScopeEditor.png', enable = True, command = 'import mnt_poseScopeUI\nposeScopeUI = mnt_poseScopeUI.mnt_poseScopeUI()',\
             ann = 'Opens Mnt_poseScopes Editor')
 
-        self.addSymbolCheckBox(icon = 'mnt_poseTool.png', enable = True, onCommand = 'import mnt_poseTool as mnt_poseTool\nposeTool = mnt_poseTool.mnt_DynSelection()', offCommand = 'poseTool.__del__()')
-        self.addButton(label = '', icon = 'mnt_togglePoseScopeVisibility.png', enable = True, command = 'import maya.cmds as cmds\ncmds.togglePoseScopeShapesVisibility()')
+        self.addSymbolCheckBox(name = 'mnt_poseTool', icon = 'mnt_poseTool.png', enable = True, onCommand = 'import mnt_poseTool as mnt_poseTool\nposeTool = mnt_poseTool.mnt_DynSelection()', offCommand = 'poseTool.__del__()',  ann = 'Activates Pose Mode')
+        self.addButton(label = '', icon = 'mnt_toggleLegacyShapes.png', hiIcon = 'mnt_toggleLegacyShapes.png', enable = True, ann = 'Toggles legacy shapes visibility', command = 'import maya.cmds as cmds\ncmds.toggleLegacyShapes()')
+        self.addButton(label = '', icon = 'mnt_togglePoseScopeVisibility.png', hiIcon = 'mnt_togglePoseScopeVisibility.png', enable = True, ann = 'Toggles poseScope shapes visibility', command = 'import maya.cmds as cmds\ncmds.togglePoseScopeShapesVisibility()')
 
         self.addSeparator()
 
-        self.addButton(label = '', icon = 'mntNode.png', enable = True, ann = 'Open Node Editor', command = 'cmds.NodeEditorWindow()')
-        self.addButton(label = '', icon = 'mnt_delUnusedNodes.png', enable = True, command = 'mel.eval(\'MLdeleteUnused;\')', ann = 'Delete unused nodes')
+        self.addButton(label = '', icon = 'mntNode.png', hiIcon = 'mntNode.png', enable = True, ann = 'Open Node Editor', command = 'cmds.NodeEditorWindow()', )
+        self.addButton(label = '', icon = 'mnt_delUnusedNodes.png', hiIcon = 'mnt_delUnusedNodes.png', enable = True, command = 'mel.eval(\'MLdeleteUnused;\')', ann = 'Delete unused nodes')
