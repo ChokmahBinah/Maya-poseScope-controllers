@@ -9,23 +9,24 @@ maya_useNewAPI = True
 class Mnt_poseScopeNode(OpenMaya.MPxSurfaceShape):
     kPluginNodeName             = 'mnt_poseScope'
     id                          = OpenMaya.MTypeId( 0xDAE6 )
-    #drawDbClassification        = "drawdb/geometry/Mnt_poseScopeNode"
     drawDbClassification       = "drawdb/subscene/Mnt_poseScopeNode"
+    #drawDbClassification       = "drawdb/geometry/Mnt_poseScopeNode"
     drawRegistrantId            = "Mnt_poseScopeNodePlugin"
 
     inFaceComponentsAttribute   = OpenMaya.MObject()
     inMeshObjAttribute          = OpenMaya.MObject()
     colorAttribute              = OpenMaya.MObject()
     opacityAttribute            = OpenMaya.MObject()
-    hilightOpacityAttribute     = OpenMaya.MObject()
     xRayModeAttribute           = OpenMaya.MObject()
-    interactiveDisplayAttribute = OpenMaya.MObject()
 
-    fsInteractiveMode           = False
     fsXRayMode                  = False
     doRefreshVtxBuffer          = True
     doRefreshIdxBuffer          = True
-    shape                       = OpenMaya.MObject()
+
+    isHighlighted               = False
+    hilightModeState            = False
+
+    cursorPos                   = OpenMaya.MPoint()
 
     def __init__(self):
         OpenMaya.MPxSurfaceShape.__init__(self)
@@ -70,16 +71,6 @@ class Mnt_poseScopeNode(OpenMaya.MPxSurfaceShape):
         numericAttributeFn.setMax(1.0)   
         Mnt_poseScopeNode.addAttribute(Mnt_poseScopeNode.opacityAttribute)
 
-        Mnt_poseScopeNode.hilightOpacityAttribute = numericAttributeFn.create('hilightOpacity', 'hilightOpacity', OpenMaya.MFnNumericData.kFloat, 0.1)
-        numericAttributeFn.writable     = True
-        numericAttributeFn.channelBox   = True
-        numericAttributeFn.storable     = True
-        numericAttributeFn.hidden       = False
-        numericAttributeFn.keyable = False        
-        numericAttributeFn.setMin(0.0)
-        numericAttributeFn.setMax(1.0)   
-        Mnt_poseScopeNode.addAttribute(Mnt_poseScopeNode.hilightOpacityAttribute)
-
         Mnt_poseScopeNode.xRayModeAttribute = numericAttributeFn.create('xRayMode', 'xRayMode', OpenMaya.MFnNumericData.kBoolean, False)
         numericAttributeFn.writable     = True
         numericAttributeFn.channelBox   = True
@@ -87,14 +78,6 @@ class Mnt_poseScopeNode(OpenMaya.MPxSurfaceShape):
         numericAttributeFn.hidden       = False
         numericAttributeFn.keyable = False        
         Mnt_poseScopeNode.addAttribute(Mnt_poseScopeNode.xRayModeAttribute)
-
-        Mnt_poseScopeNode.interactiveDisplayAttribute = numericAttributeFn.create('interactiveDisplay', 'interactiveDisplay', OpenMaya.MFnNumericData.kBoolean, False)
-        numericAttributeFn.writable     = True
-        numericAttributeFn.channelBox   = True
-        numericAttributeFn.storable     = True
-        numericAttributeFn.hidden       = False
-        numericAttributeFn.keyable = False        
-        Mnt_poseScopeNode.addAttribute(Mnt_poseScopeNode.interactiveDisplayAttribute)
 
     def isBounded(self):
         return True
@@ -113,21 +96,11 @@ class Mnt_poseScopeNode(OpenMaya.MPxSurfaceShape):
         if not asSrc and plug.attribute() == Mnt_poseScopeNode.inMeshObjAttribute:
             self.doRefreshVtxBuffer = True
 
-        return OpenMaya.MPxNode.connectionMade(self, plug, otherPlug, asSrc)
-
-    def compute(self, plug, dataBlock):
+        self.getFaceComponents()
         return
 
     def setDependentsDirty(self, plug, plugArray):
-        if plug.attribute() == Mnt_poseScopeNode.interactiveDisplayAttribute:
-
-            if plug.asBool() == False:
-                self.fsInteractiveMode = True
-            else:
-                self.fsInteractiveMode = False
-
         if plug.attribute() == Mnt_poseScopeNode.xRayModeAttribute:
-
             if plug.asBool() == False:
                 self.fsXRayMode = True
             else:
@@ -138,202 +111,234 @@ class Mnt_poseScopeNode(OpenMaya.MPxSurfaceShape):
         
         if plug.attribute() == Mnt_poseScopeNode.inMeshObjAttribute:
             self.doRefreshVtxBuffer = True
-
-    def preEvaluation(self, context, evaluationNode):
         return
+    
+    def getFaceComponents(self):
+        inputFaceComponentObj       = OpenMaya.MFnDependencyNode(self.thisMObject()).findPlug('inputFaceComponents', False).asMObject()
+        inputFaceComponentsListFn   = OpenMaya.MFnComponentListData(inputFaceComponentObj)
+        self.fComponent                  = OpenMaya.MFnSingleIndexedComponent()
 
-    def postEvaluation(self, context, evaluationNode, evalType):
+        self.fComponent.create(OpenMaya.MFn.kMeshPolygonComponent)
+
+        for i in range(0, inputFaceComponentsListFn.length()):
+            inputFaceComponentsObj      = inputFaceComponentsListFn.get(i)
+            tmpSingleIndexedComponent = OpenMaya.MFnSingleIndexedComponent(inputFaceComponentsObj)
+            elements = tmpSingleIndexedComponent.getElements()
+            self.fComponent.addElements(elements)
+
         return
-            
+    
+    def postConstructor(self):
+        OpenMaya.MEventMessage.addEventCallback('Undo', self.undoCallback)
+        OpenMaya.MEventMessage.addEventCallback('Redo', self.undoCallback)
+        return
+    
+    def undoCallback(self, *args):
+        self.doRefreshVtxBuffer = True
+
 # MPxDrawOverride implementation
-class Mnt_poseScopeData(OpenMaya.MUserData):
+class Mnt_poseScopeNodeData(OpenMaya.MUserData):
     def __init__(self):
-        OpenMaya.MUserData.__init__(self, False)
+        OpenMaya.MUserData.__init__(self, False) ## don't delete after draw
 
-class Mnt_poseScopeDrawOverride(OpenMayaRender.MPxDrawOverride):
-    Mnt_poseScopeNode_inputMeshDirtyCallback    = None
-
+class Mnt_poseScopeNodeDrawOverride(OpenMayaRender.MPxDrawOverride):
     @staticmethod
     def creator(obj):
-        return Mnt_poseScopeDrawOverride(obj)
+        return Mnt_poseScopeNodeDrawOverride(obj)
     
     @staticmethod
     def draw(context, data):
         return
-
+    
     def __init__(self, obj):
-        OpenMayaRender.MPxDrawOverride.__init__(self, obj, Mnt_poseScopeDrawOverride.draw)
+        OpenMayaRender.MPxDrawOverride.__init__(self, obj, Mnt_poseScopeNodeDrawOverride.draw)
+
         self.node                           = OpenMaya.MFnDependencyNode(obj)
-        self.fMesh                          = self.node.userNode()
+        self.userNode                       = self.node.userNode()
         self.MObj                           = obj
         self.inputMeshFn                    = None
+        self.displayMeshFn                  = None
+
+        self.matrix                         = None
+        self.color                          = OpenMaya.MColor()
         self.fComponent                     = None
-        self.poseScopeShapePointsArray      = OpenMaya.MPointArray()
-        self.poseScopeShapeIndexArray       = OpenMaya.MUintArray()
-        self.doRefresh                      = True
-        self.deleteNodeCallback             = OpenMaya.MNodeMessage.addNodeDestroyedCallback(obj, self.deleteNodeAction)
+        self.inputFacesPositionBuffer       = OpenMaya.MPointArray()
 
-    def __del__(self):
-        OpenMaya.MMessage.removeCallback(self.Mnt_poseScopeNode_inputMeshDirtyCallback)      
-        OpenMaya.MEventMessage.removeCallback(self.deleteNodeCallback)
-
-    def deleteNodeAction(self, *args):
-        try:
-            OpenMaya.MMessage.removeCallback(self.Mnt_poseScopeNode_inputMeshDirtyCallback)
-        except:
-            pass
-
-    def getInputFaces(self):
+    def getInputMeshFn(self):
         inputMeshPlug   = self.node.findPlug('inputMesh', False)
         connections   = inputMeshPlug.connectedTo(True, False)
 
-        for i in range(0, len(connections)):
+        for i in range(len(connections)):
             node = connections[i].node()
 
             if node.hasFn(OpenMaya.MFn.kMesh):
-                self.inputMeshFn    = OpenMaya.MFnMesh(node)
-                self.shape          = node
+                self.shape              = node
+                nodePath                = OpenMaya.MDagPath().getAPathTo(node)
+                self.inputMeshMatrix    = nodePath.exclusiveMatrix()
+                self.inputMeshFn        = OpenMaya.MFnMesh(nodePath)
+                self.displayMeshFn      = self.inputMeshFn
+
+                nodeDnFn                        = OpenMaya.MFnDependencyNode(node)
+                displaySmoothMeshPlug           = nodeDnFn.findPlug('displaySmoothMesh', False)
+                self.displaySmoothMeshStatut    = displaySmoothMeshPlug.asInt()
+
+                if self.displaySmoothMeshStatut > 0:
+                    outSmoothMeshPlug   = nodeDnFn.findPlug('outSmoothMesh', False)
+                    self.displayMeshFn  = OpenMaya.MFnMesh(outSmoothMeshPlug.asMObject())
+                    
                 break
-
-        inputFaceComponentsPlug     = self.node.findPlug('inputFaceComponents', False)
-        try: 
-            inputFaceComponentsListObj  = inputFaceComponentsPlug.asMObject()
-            inputFaceComponentsListFn   = OpenMaya.MFnComponentListData(inputFaceComponentsListObj)
-            self.fComponent             = OpenMaya.MFnSingleIndexedComponent()
-            self.fComponent.create(OpenMaya.MFn.kMeshPolygonComponent)
-
-            for i in range(0, inputFaceComponentsListFn.length()):
-                inputFaceComponentsObj      = inputFaceComponentsListFn.get(i)
-                tmpSingleIndexedComponent = OpenMaya.MFnSingleIndexedComponent(inputFaceComponentsObj)
-                elements = tmpSingleIndexedComponent.getElements()
-                self.fComponent.addElements(elements)
-
+        return
+    
+    def updateComponentList(self):
+        try:
+            self.divisions  = self.inputMeshFn.getSmoothMeshDisplayOptions().divisions
         except:
-            OpenMaya.MGlobal.displayWarning('No Input Face Components! Please add some.')
-            raise
+            return
+        
+        if self.displaySmoothMeshStatut > 0:
+            if self.divisions != self.cachedDivisions or self.fMesh.doRefreshIdxBuffer == True:
+                indicesList = self.fMesh.fComponent.getElements()
+                newFaceIds  = []
+                maxId = 0
+
+                if self.divisions == 0:
+                    return
+                
+                for i in range(0, self.inputMeshFn.numPolygons):
+                    numSides    = len(self.inputMeshFn.getPolygonVertices(i))
+                    idsList     = list(range(maxId, maxId + numSides*(pow(4, self.divisions-1))))
+                    newFaceIds.append(idsList)
+                    maxId = idsList[-1] + 1
+
+                newIndicesList = []
+
+                for index in indicesList:
+                    newindices = newFaceIds[index]
+                    newIndicesList.append(newindices)
+                
+                newIndicesList = sum(newIndicesList, [])
+
+                singleIndexedComponentFn = OpenMaya.MFnSingleIndexedComponent()
+                singleIndexedComponentFn.create(OpenMaya.MFn.kMeshPolygonComponent)
+                singleIndexedComponentFn.addElements(newIndicesList)
+                
+                self.fComponent = singleIndexedComponentFn
+                self.cachedDivisions = self.divisions
+            else:
+                self.fComponent = self.fComponent
+        else:
+            self.fComponent = self.userNode.fComponent
+            self.cachedDivisions = 0
+
+        numTriangles    = 0
+
+        facesSet = self.fComponent.getElements()
+    
+        for i in facesSet:
+            numVerts = len(self.displayMeshFn.getPolygonVertices(i))
+
+            if numVerts > 2:
+                numTriangles    += numVerts - 2
+
+        self.totalVerts = 3 * numTriangles
 
         return
 
-    def getWorldMatrix(self):
-        try:
-            inputMeshParent             = OpenMaya.MFnDagNode(self.shape).parent(0)
-        except:
-            return
+    def getMatrix(self):
+        path = OpenMaya.MDagPath.getAPathTo(self.MObj)
+        self.matrix = path.exclusiveMatrixInverse()	
 
-        fnInputMeshParent           = OpenMaya.MFnDependencyNode(inputMeshParent)
-        inputMeshWorldMatrixAttr    = fnInputMeshParent.attribute('worldMatrix')
-        inputMeshWorldMatrixPlug    = OpenMaya.MPlug(inputMeshParent, inputMeshWorldMatrixAttr)
-        inputMeshWorldMatrixPlug    = inputMeshWorldMatrixPlug.elementByLogicalIndex(0)
-        inputMeshWorldMatrixObj     = inputMeshWorldMatrixPlug.asMObject()
-        inputMeshWorldMatrixData    = OpenMaya.MFnMatrixData(inputMeshWorldMatrixObj)
-        inputMeshWorldMatrix        = inputMeshWorldMatrixData.matrix()
+        return 
+    
+    def manageShapeColor(self):
+        hilightPlug     = self.node.findPlug('hilight', False)
 
-        MObjFn              = OpenMaya.MFnDagNode(self.MObj)
-        MObjParent          = MObjFn.parent(0)
-        fnMObjParent        = OpenMaya.MFnDependencyNode(MObjParent)
-        worldMatrixAttr     = fnMObjParent.attribute('worldMatrix')
-        matrixPlug          = OpenMaya.MPlug(MObjParent, worldMatrixAttr)
-        matrixPlug          = matrixPlug.elementByLogicalIndex(0)
-        worldMatrixObject   = matrixPlug.asMObject()
-        worldMatrixData     = OpenMaya.MFnMatrixData(worldMatrixObject)
-        worldMatrix         = worldMatrixData.matrix().inverse()
+        if hilightPlug.asBool() == True:
+            self.color = OpenMaya.MColor((0.5, 1.0, 0.2, 1.0))
+        else:
+            self.color = OpenMaya.MColor((1.0, 0.5, 0.1, 0.5))
+            
+        return
 
-        outputMatrix        = inputMeshWorldMatrix.__mul__(worldMatrix)
-        return outputMatrix
+    def rebuildGeometryBuffers(self, data):
+        self.clearGeometryBuffers()
 
-    def rebuildBuffers(self):
-        self.clearBuffers()
-        self.getInputFaces()
-
-        matrix          = self.getWorldMatrix()
-                
         try:
             facesSet            = self.fComponent.getElements()
-            inputMeshTriangles  = self.inputMeshFn.getTriangles()
+            inputMeshTriangles  = self.displayMeshFn.getTriangles()
         except:
+            print('Error')
             return
+
+        # Acquire vertex buffer ressources
+        vid = 0
 
         for i in facesSet:
             faceTriNb = inputMeshTriangles[0][i]
-
+            
             for j in range(0, faceTriNb):
-                triVert = self.inputMeshFn.getPolygonTriangleVertices(i, j)
+                triVert = self.displayMeshFn.getPolygonTriangleVertices(i, j)
+
                 for k in triVert:
-                    point = self.inputMeshFn.getPoint(k).__mul__(matrix)
-                    try:
-                        self.poseScopeShapePointsArray.append(point)  
-                        self.fMesh.BBox.expand(point)# Expand BBox
-                    except:
-                        return
-        
-        self.doRefresh = False
-        #self.fMesh.setInputMeshChangedSinceUpdate(False)
+                    point = self.displayMeshFn.getPoint(k).__mul__(self.matrix)
+                    self.inputFacesPositionBuffer.append(point)
+                    vid += 1
+        # ________________________________
 
-    def clearBuffers(self):
-        self.poseScopeShapePointsArray.clear()
+        self.userNode.doRefreshVtxBuffer = False
+        self.userNode.doRefreshIdxBuffer = False
 
-    def refresh(self, *args):
-        self.doRefresh = True
         return
 
-    def supportedDrawAPIs(self):
-        return OpenMayaRender.MRenderer.kAllDevices
+    def clearGeometryBuffers(self, *args):
+        self.inputFacesPositionBuffer.clear()
 
-    def prepareForDraw(self, objPath, cameraPath, frameContext, oldData):
+    def prepareForDraw(self, objPath, cameraPath, frameContext, oldData):        
         data = oldData
         if not isinstance(data, Mnt_poseScopeNode):
-            data = Mnt_poseScopeData()
+            data = Mnt_poseScopeNodeData()
 
-        # Changes the shader opacity if the poseScope shape parent is selected.
-        MActiveSel  = OpenMaya.MGlobal.getActiveSelectionList()
-        MFnDagNode  = OpenMaya.MFnDagNode(self.MObj)
-        MObjParent  = MFnDagNode.parent(0)
-        MFnParent   = OpenMaya.MFnDependencyNode(MObjParent)
+        if OpenMayaAnim.MAnimControl.isPlaying() == True:
+            self.userNode.doRefreshVtxBuffer = True
+            self.userNode.doRefreshIdxBuffer = True
+            return
+            
+        elif OpenMayaRender.MFrameContext.inUserInteraction() == True:
+            self.userNode.doRefreshVtxBuffer = True
+            self.userNode.doRefreshIdxBuffer = True
+            return
 
-        data.shaderColor    = self.node.findPlug('color', False).asMDataHandle().asFloat3()
-        data.shaderOpacity  = self.node.findPlug('opacity', False).asFloat()
+        self.getInputMeshFn()
+        self.updateComponentList()
 
-        if MActiveSel.length() > 0 and MFnParent.name() in MActiveSel.getSelectionStrings():
-            data.shaderOpacity = self.node.findPlug('hilightOpacity', False).asFloat()
-        # _______________________________________________________________
+        self.getMatrix()
 
-        data.interactiveDisplay = self.node.findPlug('interactiveDisplay', False).asBool()
-        data.xRayMode           = self.node.findPlug('xRayMode', False).asBool()
+        self.manageShapeColor()
+            
+        if self.userNode.doRefreshVtxBuffer == True:
+            self.rebuildGeometryBuffers(data)
 
-        if not frameContext.inUserInteraction():
-            if self.doRefresh == True: # or self.fMesh.evalInputMeshChangedSinceUpdate() == True:
-                self.rebuildBuffers()
-        elif frameContext.userChangingViewContext() == False and data.interactiveDisplay == True and OpenMayaAnim.MAnimControl.isPlaying() == False:
-                self.rebuildBuffers()
-
-        if self.Mnt_poseScopeNode_inputMeshDirtyCallback == None:
-            try:
-                self.Mnt_poseScopeNode_inputMeshDirtyCallback = OpenMaya.MNodeMessage.addNodeDirtyPlugCallback(self.shape, self.refresh)
-            except:
-                pass
+        if self.userNode.isHighlighted == True:
+            data.color = OpenMaya.MColor((1.0, 0.5, 0.1, 1.0))
+        else:
+            data.color = OpenMaya.MColor((0.1, 1.0, 0.1, 0.01))
 
         return data
-
+    
     def hasUIDrawables(self):
         return True
 
     def addUIDrawables(self, objPath, drawManager, frameContext, data):
-        if not frameContext.inUserInteraction() or data.interactiveDisplay == True and OpenMayaAnim.MAnimControl.isPlaying() == False:
-            drawManager.beginDrawable(OpenMayaRender.MUIDrawManager.kSelectable)
-            
-            '''if data.xRayMode == True:
-                drawManager.beginDrawInXray()'''
-            
-            drawManager.setDepthPriority(21)
-            drawManager.setColor(OpenMaya.MColor((data.shaderColor[0], data.shaderColor[1], data.shaderColor[2], data.shaderOpacity)))
-            drawManager.mesh(OpenMayaRender.MUIDrawManager.kTriangles, self.poseScopeShapePointsArray, None, None, self.poseScopeShapeIndexArray, None)
-            
-            '''if data.xRayMode == True:
-                drawManager.endDrawInXray()'''
+        if not isinstance(data, Mnt_poseScopeNodeData):
+            return
 
-            drawManager.endDrawable()       
-# _____________________________
-
+        drawManager.beginDrawable(OpenMayaRender.MUIDrawManager.kSelectable)
+        drawManager.setDepthPriority(21)
+        drawManager.setColor(data.color)
+        drawManager.mesh(OpenMayaRender.MUIDrawManager.kTriangles, self.inputFacesPositionBuffer)
+        drawManager.endDrawable()
+# ______________________________
+    
 # MPxSubSceneOverride implementation
 class Mnt_poseScopeSubSceneOverride(OpenMayaRender.MPxSubSceneOverride):
     sShadedName = 'poseScopeShader'
@@ -350,16 +355,22 @@ class Mnt_poseScopeSubSceneOverride(OpenMayaRender.MPxSubSceneOverride):
         self.fMesh                          = self.node.userNode()
         self.MObj                           = obj
         self.inputMeshFn                    = None
+        self.cachedDivisions = 0
+        self.inputMeshPath                  = None
+        self.inputMeshParentPath            = None
+        self.displayMeshFn                  = None
+
         self.fComponent                     = None
         self.shader                         = None
-        self.shaderColor                    = None
+        self.shaderColor                    = []
         self.shaderOpacity                  = None  
         self.inputFacesPositionBuffer       = None
-        #self.inputFacesNormalBuffer         = None
         self.inputFacesShadedIndexBuffer    = None
         self.inputMeshMatrix                = None
 
-    def getInputFaces(self):
+        self.cachedVertices = OpenMaya.MPointArray()
+
+    def getInputMeshFn(self):
         inputMeshPlug   = self.node.findPlug('inputMesh', False)
         connections   = inputMeshPlug.connectedTo(True, False)
 
@@ -367,116 +378,151 @@ class Mnt_poseScopeSubSceneOverride(OpenMayaRender.MPxSubSceneOverride):
             node = connections[i].node()
 
             if node.hasFn(OpenMaya.MFn.kMesh):
-                nodePath            = OpenMaya.MDagPath().getAPathTo(node)
-                self.inputMeshMatrix = nodePath.exclusiveMatrix()
-                self.inputMeshFn    = OpenMaya.MFnMesh(node)
-                self.shape          = node
+                self.shape              = node
+                nodePath                = OpenMaya.MDagPath().getAPathTo(node)
+                self.inputMeshMatrix    = nodePath.exclusiveMatrix()
+                self.inputMeshFn        = OpenMaya.MFnMesh(nodePath)
+                self.displayMeshFn      = self.inputMeshFn
+
+                nodeDnFn                        = OpenMaya.MFnDependencyNode(node)
+                displaySmoothMeshPlug           = nodeDnFn.findPlug('displaySmoothMesh', False)
+                self.displaySmoothMeshStatut    = displaySmoothMeshPlug.asInt()
+
+                if self.displaySmoothMeshStatut > 0:
+                    outSmoothMeshPlug   = nodeDnFn.findPlug('outSmoothMesh', False)
+                    self.displayMeshFn  = OpenMaya.MFnMesh(outSmoothMeshPlug.asMObject())
+                    
                 break
-
-        inputFaceComponentsPlug     = self.node.findPlug('inputFaceComponents', False)
-        try: 
-            inputFaceComponentsListObj  = inputFaceComponentsPlug.asMObject()
-            inputFaceComponentsListFn   = OpenMaya.MFnComponentListData(inputFaceComponentsListObj)
-            self.fComponent             = OpenMaya.MFnSingleIndexedComponent()
-            self.fComponent.create(OpenMaya.MFn.kMeshPolygonComponent)
-
-            for i in range(0, inputFaceComponentsListFn.length()):
-                inputFaceComponentsObj      = inputFaceComponentsListFn.get(i)
-                tmpSingleIndexedComponent = OpenMaya.MFnSingleIndexedComponent(inputFaceComponentsObj)
-                elements = tmpSingleIndexedComponent.getElements()
-                self.fComponent.addElements(elements)
-
+        return
+    
+    def updateComponentList(self):
+        try:
+            self.divisions  = self.inputMeshFn.getSmoothMeshDisplayOptions().divisions
         except:
-            OpenMaya.MGlobal.displayWarning('No Input Face Components! Please add some.')
-            raise
+            return
+        
+        if self.displaySmoothMeshStatut > 0:
+            if self.divisions != self.cachedDivisions or self.fMesh.doRefreshIdxBuffer == True:
+                indicesList = self.fMesh.fComponent.getElements()
+                newFaceIds  = []
+                maxId = 0
+
+                if self.divisions == 0:
+                    return
+                
+                for i in range(0, self.inputMeshFn.numPolygons):
+                    numSides    = len(self.inputMeshFn.getPolygonVertices(i))
+                    idsList     = list(range(maxId, maxId + numSides*(pow(4, self.divisions-1))))
+                    newFaceIds.append(idsList)
+                    maxId = idsList[-1] + 1
+
+                newIndicesList = []
+
+                for index in indicesList:
+                    newindices = newFaceIds[index]
+                    newIndicesList.append(newindices)
+                
+                newIndicesList = sum(newIndicesList, [])
+
+                singleIndexedComponentFn = OpenMaya.MFnSingleIndexedComponent()
+                singleIndexedComponentFn.create(OpenMaya.MFn.kMeshPolygonComponent)
+                singleIndexedComponentFn.addElements(newIndicesList)
+                
+                self.fComponent = singleIndexedComponentFn
+                self.cachedDivisions = self.divisions
+            else:
+                self.fComponent = self.fComponent
+        else:
+            self.fComponent = self.fMesh.fComponent
+            self.cachedDivisions = 0
+
+        numTriangles    = 0
+
+        facesSet = self.fComponent.getElements()
+    
+        for i in facesSet:
+            numVerts = len(self.displayMeshFn.getPolygonVertices(i))
+
+            if numVerts > 2:
+                numTriangles    += numVerts - 2
+
+        self.totalVerts = 3 * numTriangles
+
         return
 
     def supportedDrawAPIs(self):
-        return OpenMayaRender.MRenderer.kOpenGL | OpenMayaRender.MRenderer.kDirectX11 | OpenMayaRender.MRenderer.kOpenGLCoreProfile
+        return OpenMayaRender.MRenderer.kAllDevices
+    
+    def requiresUpdate(self, container, frameContext):
+        self.shaderColor    = self.node.findPlug('color', False).asMDataHandle().asFloat3()
+        self.shaderOpacity  = self.node.findPlug('opacity', False).asFloat()
 
-    def refresh(self, *args):
-        self.fMesh.doRefreshVtxBuffer = True
-        return
-
-    def requiresUpdate(self, container, frameContext):                     
-        # Nothing in the container, definitively need to update.
-        if len(container) == 0:
-            return True
-        # ______________________________________________________
-        
-        if self.Mnt_poseScopeNode_inputMeshDirtyCallback == None:
-            try:
-                self.oldShape = self.shape
-                self.Mnt_poseScopeNode_inputMeshDirtyCallback = OpenMaya.MNodeMessage.addNodeDirtyPlugCallback(self.shape, self.refresh)
-            except:
-                pass
-            
-        elif self.shape != self.oldShape:
-            OpenMaya.MMessage.removeCallback(self.Mnt_poseScopeNode_inputMeshDirtyCallback)
-            self.Mnt_poseScopeNode_inputMeshDirtyCallback = OpenMaya.MNodeMessage.addNodeDirtyPlugCallback(self.shape, self.refresh)
-            self.oldShape = self.shape
-        else:
-            pass
-        
-        if self.fMesh.fsInteractiveMode == True:
-            return True
-
-        elif not frameContext.inUserInteraction():
-            return True
-
-        elif frameContext.inUserInteraction():
-            shadedItem = container.find(self.sShadedName)
-            if shadedItem:
-                shadedItem.enable(False)
-            return False
-
-    def update(self, container, frameContext):
         # Changes the shader opacity if the poseScope shape parent is selected.
         MActiveSel  = OpenMaya.MGlobal.getActiveSelectionList()
         MFnDagNode  = OpenMaya.MFnDagNode(self.MObj)
         MObjParent  = MFnDagNode.parent(0)
         MFnParent   = OpenMaya.MFnDependencyNode(MObjParent)
-        MParentPath = OpenMaya.MDagPath.getAPathTo(MObjParent)
+        self.MParentPath = OpenMaya.MDagPath.getAPathTo(MObjParent)
 
-        self.shaderColor    = self.node.findPlug('color', False).asMDataHandle().asFloat3()
-        self.shaderOpacity  = self.node.findPlug('opacity', False).asFloat()
+        shadedItem = container.find(self.sShadedName)
 
-        if MActiveSel.length() > 0 and MActiveSel.hasItem(MParentPath):
-            self.shaderOpacity = self.node.findPlug('hilightOpacity', False).asFloat()
+        if shadedItem:            
+            shader = shadedItem.getShader()
+        else:
+            return True
+
+        if  MActiveSel.hasItem(self.MParentPath) and self.node.findPlug('visibility', False).asBool() == True:
+            shader.setParameter('solidColor', [self.shaderColor[0], self.shaderColor[1], self.shaderColor[2], self.shaderOpacity + 0.25])
+
+        # It's where the hilighting occurs when curosr is on the controller
+        elif self.fMesh.isHighlighted == True:
+            shader.setParameter('solidColor', [self.shaderColor[0], self.shaderColor[1], self.shaderColor[2], self.shaderOpacity + 0.7])
+        # _________________________________________________________________
+
+        else:
+            if MFnParent.findPlug('visibility', False).asBool() == False or self.node.findPlug('visibility', False).asBool() == False or self.fMesh.hilightModeState == True:
+                shader.setParameter('solidColor', [self.shaderColor[0], self.shaderColor[1], self.shaderColor[2], 0.0])
+            else:
+                shader.setParameter('solidColor', [self.shaderColor[0], self.shaderColor[1], self.shaderColor[2], self.shaderOpacity])  
         # _____________________________________________________________________
 
         # Change renderItem depthPriority depending on  xRayMode attribute
-        shadedItem = container.find(self.sShadedName)
-        if shadedItem:
-            if self.fMesh.fsXRayMode == True:
-                shadedItem.setDepthPriority(1000000)
-            else:
-                shadedItem.setDepthPriority(21)
+        if self.fMesh.fsXRayMode == True:
+            shadedItem.setDepthPriority(1000000)
+        else:
+            shadedItem.setDepthPriority(21)
         # ________________________________________________________________
+        
+        # Enable update according to user interactions
+        if not frameContext.inUserInteraction():
+            if self.fMesh.doRefreshVtxBuffer == True:
+                return True
+            else:
+                shadedItem.enable(True)
+                return False
+        else:
+            self.fMesh.doRefreshVtxBuffer = True
+            shadedItem.enable(False)
+            return False
+        # ____________________________________________
 
-            # Helps hide poseScopes when user needs it.
-            if MFnParent.findPlug('visibility', False).asBool() == False or self.node.findPlug('visibility', False).asBool() == False:
-                self.shaderOpacity = 0.0
-            # _________________________________________
-
-        self.getInputFaces()
-        self.manageRenderItems(container, frameContext, True)
+    def update(self, container, frameContext):
+        self.getInputMeshFn()
+        self.manageRenderItems(container, frameContext)
         
     def furtherUpdateRequired(self, frameContext):
         return False
 
-    def manageRenderItems(self, container, frameContext, updateGeometry):
+    def manageRenderItems(self, container, frameContext):
         # Creates shader that will be used by the poseScope shape.
-        shaderManager   = OpenMayaRender.MRenderer.getShaderManager() 
+        shaderManager   = OpenMayaRender.MRenderer.getShaderManager()
         if not shaderManager:
             return
   
-        shaderColor     = [self.shaderColor[0], self.shaderColor[1], self.shaderColor[2], self.shaderOpacity]
-
         if not self.shader:
             self.shader = shaderManager.getStockShader(OpenMayaRender.MShaderManager.k3dSolidShader)
+            self.shader.setParameter('solidColor', [self.shaderColor[0], self.shaderColor[1], self.shaderColor[2], self.shaderOpacity])      
 
-        self.shader.setParameter("solidColor", shaderColor)
         self.shader.setIsTransparent(True)
         # ________________________________________________________
 
@@ -499,122 +545,89 @@ class Mnt_poseScopeSubSceneOverride(OpenMayaRender.MPxSubSceneOverride):
         # ______________________
 
         # Set up shared geometry if necessary.
-        if updateGeometry:
-            if self.fMesh.doRefreshVtxBuffer == True:
-                self.rebuildGeometryBuffers()
+        #if self.fMesh.doRefreshVtxBuffer == True:
+        self.updateComponentList()
+        self.rebuildGeometryBuffers()
         # ____________________________________
 
         buffers = OpenMayaRender.MVertexBufferArray()
         try:
             buffers.append(self.inputFacesPositionBuffer, 'positions')
-            #buffers.append(self.inputFacesNormalBuffer, 'normals')
         except:
             return
+        
 
         self.setGeometryForRenderItem(shadedItem, buffers, self.inputFacesShadedIndexBuffer, None)
         shadedItem.setMatrix(self.inputMeshMatrix)
+        self.fMesh.BBox = shadedItem.boundingBox().transformUsing(self.MParentPath.inclusiveMatrixInverse())
         
     def rebuildGeometryBuffers(self):
         self.clearGeometryBuffers()
 
-        # Compute mesh data size of inputFaces
-        numTriangles    = 0
-        totalVerts      = 0
-        vertices        = OpenMaya.MPointArray()
-
         try:
             facesSet            = self.fComponent.getElements()
-            numFaces            = len(facesSet)
-            inputMeshTriangles  = self.inputMeshFn.getTriangles()
+            inputMeshTriangles  = self.displayMeshFn.getTriangles()
         except:
             return
-
-        for i in facesSet:
-            numVerts = len(self.inputMeshFn.getPolygonVertices(i))
-            if numVerts > 2:
-                numTriangles    += numVerts - 2
-            faceTriNb = inputMeshTriangles[0][i]
-            
-            for j in range(0, faceTriNb):
-                triVert = self.inputMeshFn.getPolygonTriangleVertices(i, j)
-                for k in triVert:
-                    point = self.inputMeshFn.getPoint(k)
-                    try:
-                        vertices.append(point)
-                        self.fMesh.BBox.expand(point)# Expand BBox
-                    except:
-                        return
-
-        totalVerts = 3 * numTriangles
-        # ____________________________________
 
         # Acquire vertex buffer ressources
         posDesc = OpenMayaRender.MVertexBufferDescriptor('', OpenMayaRender.MGeometry.kPosition, OpenMayaRender.MGeometry.kFloat, 3)
         self.inputFacesPositionBuffer = OpenMayaRender.MVertexBuffer(posDesc)
 
-        positionDataAddress = self.inputFacesPositionBuffer.acquire(totalVerts, True)   
-        positionData        = ((ctypes.c_float * 3) * totalVerts).from_address(positionDataAddress)
+        positionDataAddress = self.inputFacesPositionBuffer.acquire(self.totalVerts, True)   
+        positionData        = ((ctypes.c_float * 3) * self.totalVerts).from_address(positionDataAddress)
 
-        for vid,position in enumerate(vertices):
-            positionData[vid][0] = position[0]
-            positionData[vid][1] = position[1]
-            positionData[vid][2] = position[2] 
+        vid = 0 
+
+        for i in facesSet:
+            faceTriNb = inputMeshTriangles[0][i]
+            
+            for j in range(0, faceTriNb):
+                triVert = self.displayMeshFn.getPolygonTriangleVertices(i, j)
+
+                for k in triVert:
+                    point = self.displayMeshFn.getPoint(k)
+                    positionData[vid][0] = point[0]
+                    positionData[vid][1] = point[1]
+                    positionData[vid][2] = point[2]    
+                    vid += 1
 
         self.inputFacesPositionBuffer.commit(positionDataAddress)
         positionDataAddress = None
-
-        '''normalDesc = OpenMayaRender.MVertexBufferDescriptor('', OpenMayaRender.MGeometry.kNormal, OpenMayaRender.MGeometry.kFloat, 3)
-        self.inputFacesNormalBuffer = OpenMayaRender.MVertexBuffer(normalDesc)
-
-        if self.inputFacesNormalBuffer is None:
-            return
-
-        normalDataAddress  = self.inputFacesNormalBuffer.acquire(totalVerts, True) 
-        normalData         = ((ctypes.c_float * 3) * totalVerts).from_address(normalDataAddress)
-
-        normals = self.inputMeshFn.getVertexNormals(True)
-
-        for vid,normal in enumerate(normals):
-            normalData[vid][0] = normal[0]
-            normalData[vid][1] = normal[1]
-            normalData[vid][2] = normal[2]
-
-        self.inputFacesNormalBuffer.commit(normalDataAddress)
-        normalDataAddress = None'''
         # ________________________________
 
-        # Create index buffer
-        if self.fMesh.doRefreshIdxBuffer == True:
-            self.inputFacesShadedIndexBuffer = None
-
-            if numFaces > 0:
-                if self.inputFacesShadedIndexBuffer == None:
-                    self.inputFacesShadedIndexBuffer = OpenMayaRender.MIndexBuffer(OpenMayaRender.MGeometry.kUnsignedInt32)
-
-                    inputFacesDataAddress = self.inputFacesShadedIndexBuffer.acquire(totalVerts, True)
-                
-                    if inputFacesDataAddress:
-                        inputFacesData = ((ctypes.c_uint * 3) * numTriangles).from_address(inputFacesDataAddress)
-
-                        idx = 0
-                        vid = 0
-
-                        for i in range(numTriangles):
-                            inputFacesData[idx][0] = vid
-                            inputFacesData[idx][1] = vid + 1
-                            inputFacesData[idx][2] = vid + 2          
-                            idx += 1                    
-                            vid += 3
-                                            
-                        self.inputFacesShadedIndexBuffer.commit(inputFacesDataAddress)
-                        inputFacesDataAddress = None
-                        inputFacesData = None
-        # ___________________
         self.fMesh.doRefreshVtxBuffer = False
         self.fMesh.doRefreshIdxBuffer = False
 
+        return
+
     def clearGeometryBuffers(self, *args):
         self.inputFacesPositionBuffer       = None
+
+    def hasUIDrawables(self):
+        return True
+    
+    def areUIDrawablesDirty(self):
+        return True
+    
+    def addUIDrawables(self, drawManager, frameContext):
+        if self.fMesh.isHighlighted == True and OpenMayaAnim.MAnimControl.isPlaying() == False and frameContext.inUserInteraction() == False:
+            view = OpenMayaUI.M3dView.active3dView()
+            height = view.portHeight()
+            matrix = self.MParentPath.inclusiveMatrixInverse()
+            textPosition = OpenMaya.MPoint((self.fMesh.cursorPos[0], height - self.fMesh.cursorPos[1], 0.1, 1.0)).__mul__(matrix)
+
+            drawManager.beginDrawable(OpenMayaRender.MUIDrawManager.kNonSelectable)
+            drawManager.setColor(OpenMaya.MColor((0.5, 0.5, 0.5, 1.0)))        
+            #drawManager.setColor(OpenMaya.MColor((self.shaderColor[0], self.shaderColor[1], self.shaderColor[2], 1.0)))        
+            drawManager.setFontSize(12)
+            drawManager.setFontWeight(87)
+            drawManager.text2d(textPosition, str(self.MParentPath), OpenMayaRender.MUIDrawManager.kLeft)
+            drawManager.endDrawable()
+        else:
+            return
+        
+        return
 # __________________________________
 
 # Needed for registtering the node shape
@@ -626,7 +639,7 @@ class Mnt_poseScopeNodeUI(OpenMayaUI.MPxSurfaceShapeUI):
     def __init__(self):
         OpenMayaUI.MPxSurfaceShapeUI.__init__(self)
 # ______________________________________
-
+        
 # Plugin Commands
 # Creates poseScopeShape command
 class Mnt_CreatePoseScopeShapeCmd(OpenMaya.MPxCommand):
@@ -658,8 +671,6 @@ class Mnt_CreatePoseScopeShapeCmd(OpenMaya.MPxCommand):
     
     def redoIt(self):
         components = OpenMaya.MObject()
-        componentListStr    = ''
-        poseScopeSelList    = OpenMaya.MSelectionList()
         MSelectionList      = OpenMaya.MGlobal.getActiveSelectionList()
         transformNode       = None
                 
@@ -726,7 +737,7 @@ class Mnt_CreatePoseScopeShapeCmd(OpenMaya.MPxCommand):
                         poseScopeNode.findPlug('colorG', False).setDouble(childDNFn.findPlug('colorG', False).asDouble())
                         poseScopeNode.findPlug('colorB', False).setDouble(childDNFn.findPlug('colorB', False).asDouble())
                         poseScopeNode.findPlug('opacity', False).setFloat(childDNFn.findPlug('opacity', False).asFloat())
-                        poseScopeNode.findPlug('hilightOpacity', False).setFloat(childDNFn.findPlug('hilightOpacity', False).asFloat())
+                        '''poseScopeNode.findPlug('hilightOpacity', False).setFloat(childDNFn.findPlug('hilightOpacity', False).asFloat())'''
 
                         OpenMaya.MGlobal.deleteNode(lastSelDagNode.child(i))
                 except:
@@ -763,9 +774,39 @@ class Mnt_mirrorPoseScopeCmd(OpenMaya.MPxCommand):
         OpenMaya.MGlobal.deleteNode(self.groupNodeObj)
         OpenMaya.MGlobal.deleteNode(self.poseScopeDagNodeObj)
 
+    def oppositeNode(self, MDagPath):
+        if '_L_' in MDagPath.__str__():
+            oppositeTransformNode = MDagPath.__str__().replace('_L_', '_R_')
+        elif '_l_' in MDagPath.__str__():
+            oppositeTransformNode = MDagPath.__str__().replace('_l_', '_r_')
+        elif 'L_' in MDagPath.__str__():
+            oppositeTransformNode = MDagPath.__str__().replace('L_', 'R_')
+        elif 'l_' in MDagPath.__str__():
+            oppositeTransformNode = MDagPath.__str__().replace('l_', 'r_')
+        elif '_L' in MDagPath.__str__():
+            oppositeTransformNode = MDagPath.__str__().replace('_L', '_R')
+        elif '_l' in MDagPath.__str__():
+            oppositeTransformNode = MDagPath.__str__().replace('_l', '_r')
+        elif '_R_' in MDagPath.__str__():
+            oppositeTransformNode = MDagPath.__str__().replace('_R_', '_L_')
+        elif '_r_' in MDagPath.__str__():
+            oppositeTransformNode = MDagPath.__str__().replace('_r_', '_l_')
+        elif 'R_' in MDagPath.__str__():
+            oppositeTransformNode = MDagPath.__str__().replace('R_', 'L_')
+        elif 'r_' in MDagPath.__str__():
+            oppositeTransformNode = MDagPath.__str__().replace('r_', 'l_')
+        elif '_R' in MDagPath.__str__():
+            oppositeTransformNode = MDagPath.__str__().replace('_R', '_L')
+        elif '_r' in MDagPath.__str__():
+            oppositeTransformNode = MDagPath.__str__().replace('_r', '_l')
+        else:
+            oppositeTransformNode = MDagPath.__str__() + "_copy"
+
+        return
+        
     def redoIt(self):
         ''' 
-        This method helps the user to create a symmetrical poseScope on a syemmtrical geometry
+        This method helps the user to create a symmetrical poseScope on a symmetrical geometry
         The geometry should have an identity transformation matrix
         '''
 
@@ -791,7 +832,6 @@ class Mnt_mirrorPoseScopeCmd(OpenMaya.MPxCommand):
                 return
 
         MDagPath        = OpenMaya.MDagPath.getAPathTo(MObj)
-        symFaceListStr  = None
 
         for i in range(MDagPath.childCount()):
             child = MDagPath.child(i)
@@ -957,28 +997,94 @@ class Mnt_TogglePoseScopeShapesVisibilityCmd(OpenMaya.MPxCommand):
                     zeroPathChildDnFn = OpenMaya.MFnDependencyNode(path.child(0))
                     
                     if zeroPathChildDnFn.typeName == 'mnt_poseScope':
-                        
-                        for i in range(0, path.childCount()):
-                            childNode = OpenMaya.MFnDagNode(path.child(i))
+                        visibilityPlug = zeroPathChildDnFn.findPlug('visibility', False)
+                        visibilityValue = visibilityPlug.asBool()
 
+                        if visibilityValue == True:
+                            visibilityPlug.setBool(False)
+                        else:
+                            visibilityPlug.setBool(True)                
+            iterator.next()
+        return
+# ________________________________________________
+
+# Creates hideLegacyShapes command.
+class Mnt_ToggleLegacyShapesCmd(OpenMaya.MPxCommand):
+    kPluginCmdName = 'toggleLegacyShapes'
+
+    stateFlag = '-s'
+    stateFlagLong = '-state'
+
+    def __init__(self):
+        OpenMaya.MPxCommand.__init__(self)
+    
+    @staticmethod
+    def creator():
+        return Mnt_ToggleLegacyShapesCmd()
+    
+    @staticmethod
+    def createSyntax():
+        syntax = OpenMaya.MSyntax()
+        syntax.addFlag(Mnt_ToggleLegacyShapesCmd.stateFlag, Mnt_ToggleLegacyShapesCmd.stateFlagLong, OpenMaya.MSyntax.kBoolean)
+        return syntax
+
+    def isUndoable(self):
+        return True
+
+    def doIt(self, args):
+        try:
+            argdb = OpenMaya.MArgDatabase(self.syntax(), args)
+        except:
+            self.displayInfo("Error parsing arguments")
+            raise
+        
+        try:
+            state = argdb.flagArgumentBool(Mnt_ToggleLegacyShapesCmd.stateFlag, 0)
+            self.redoIt(state)
+        except:
+            self.redoIt()
+
+    def undoIt(self):
+        self.redoIt()
+
+    def _null(*args):
+        pass
+
+    def redoIt(self, state = _null):
+        iterator = OpenMaya.MItDag()
+
+        while not iterator.isDone():
+            MObj = iterator.currentItem()
+            DnFn = OpenMaya.MFnDependencyNode(MObj)
+
+            if DnFn.typeName == 'transform':
+                path = iterator.getPath()
+
+                if path.childCount() > 1:
+                    zeroPathChildDnFn = OpenMaya.MFnDependencyNode(path.child(0))
+                    
+                    if zeroPathChildDnFn.typeName == 'mnt_poseScope':
+                        for i in range(0, path.childCount()):
                             if path.child(i).apiType() == OpenMaya.MFn.kMesh or path.child(i).apiType() == OpenMaya.MFn.kNurbsCurve\
                             or path.child(i).apiType() == OpenMaya.MFn.kPluginShape or path.child(i).apiType() == OpenMaya.MFn.kNurbsSurface\
                             or path.child(i).apiType() == OpenMaya.MFn.kPluginLocatorNode:
-
+                                
                                 childDnFn = OpenMaya.MFnDependencyNode(path.child(i))
 
                                 if childDnFn.typeName != 'mnt_poseScope':      
                                     visibilityPlug = childDnFn.findPlug('visibility', False)
-                                    visibilityValue = visibilityPlug.asBool()
-                                
-                                    if visibilityValue == True:
-                                        visibilityPlug.setBool(False)
+
+                                    if state == True or state == False:
+                                        visibilityPlug.setBool(state)
                                     else:
-                                        visibilityPlug.setBool(True)                        
-                
+                                        visibilityValue = visibilityPlug.asBool()     
+                                        if visibilityValue == True:
+                                            visibilityPlug.setBool(False)
+                                        else:
+                                            visibilityPlug.setBool(True)                        
             iterator.next()
         return
-# ________________________________________________
+# _________________________________
 
 # Creates deletePoseScope command
 class Mnt_DeletePoseScopeCmd(OpenMaya.MPxCommand):
@@ -1012,7 +1118,6 @@ class Mnt_DeletePoseScopeCmd(OpenMaya.MPxCommand):
 
             MTransformNodeObj       = MSelectionList.getDependNode(0)
             MInputMeshObj           = MSelectionList.getDependNode(1)
-            inputComponentsListStr  = self.inputComponentsList[i]
 
             inputMeshDGFn = OpenMaya.MFnDependencyNode(MInputMeshObj)
 
@@ -1073,7 +1178,7 @@ class Mnt_DeletePoseScopeCmd(OpenMaya.MPxCommand):
                     inputComponentsPlug = childDGFn.findPlug('inputFaceComponents', False)
                     self.color.append((childDGFn.findPlug('colorR', False).asDouble(), childDGFn.findPlug('colorG', False).asDouble(), childDGFn.findPlug('colorB', False).asDouble()))
                     self.opacity.append(childDGFn.findPlug('opacity', False).asFloat())
-                    self.hilightOpacity.append(childDGFn.findPlug('hilightOpacity', False).asFloat())
+                    '''self.hilightOpacity.append(childDGFn.findPlug('hilightOpacity', False).asFloat())'''
 
                     self.inputComponentsList.append(inputComponentsPlug.asMObject())
                     
@@ -1120,7 +1225,6 @@ class Mnt_editPoseScopeComponentsCmd(OpenMaya.MPxCommand):
             return
 
         MObj            = MActiveList.getDependNode(0)
-        MObjDNFn        = OpenMaya.MFnDependencyNode(MObj)
 
         if OpenMaya.MFnDependencyNode(MObj).typeName != 'transform':
             return
@@ -1177,7 +1281,6 @@ class Mnt_editPoseScopeComponentsCmd(OpenMaya.MPxCommand):
 
             if node.apiType() == OpenMaya.MFn.kMesh:
                 return node
-                break
 # _____________________________________________
 
 # Creates transfertPoseScopes command
@@ -1208,7 +1311,6 @@ class Mnt_transfertPoseScopesCmd(OpenMaya.MPxCommand):
         destMeshShape   = None
         sComponentList  = []
         dComponentList  = None
-        groupNodesList  = []
 
         if MSelectionList.length() != 2:
             OpenMaya.MGlobal.displayError('Not enough objects selected. You need to select a source mesh and a destination mesh to use this command !')
@@ -1243,18 +1345,11 @@ class Mnt_transfertPoseScopesCmd(OpenMaya.MPxCommand):
         meshIntersector.create(sourceMeshShape, OpenMaya.MMatrix.kIdentity)
         # ____________________________________________________________________
 
-        # Creates a MItMeshPolygon to iterate throw destination mesh
-        '''meshIterator = OpenMaya.MItMeshPolygon(destMeshShape)'''
-        # __________________________________________________________
-
         for i in range(0, len(connections)):
             node = connections[i].node()
             nodeFn = OpenMaya.MFnDependencyNode(node)
 
             if nodeFn.typeName == 'mnt_poseScope':
-                groupNodeObj = None
-                sourceMeshFn = OpenMaya.MFnMesh(sOutMeshPlug.node())
-
                 # Deconnects poseScopes from source polySurface and reconnects them to the new one
                 psInputMeshPlug = nodeFn.findPlug('inputMesh', False)
                 DGModifier.disconnect(sOutMeshPlug, psInputMeshPlug)
@@ -1274,7 +1369,6 @@ class Mnt_transfertPoseScopesCmd(OpenMaya.MPxCommand):
                         sComponentList.append(element)
                 
                 dComponentList  = []
-                dComponentListStr = None
 
                 for i in range(dMeshFn.numPolygons):
                     vertices = dMeshFn.getPolygonVertices(i)
@@ -1303,264 +1397,6 @@ class Mnt_transfertPoseScopesCmd(OpenMaya.MPxCommand):
         OpenMaya.MGlobal.displayInfo('Posescopes transferred.')# J'ai encore un souci de mise à jour, on dirait que le callback de la shape a un problèmre.
         return
 # ___________________________________
-# _______________
-
-# Trying to create a context selection for this node...
-import math
-import maya.cmds as cmds # ForContext creation. Have to try avoid this in the future
-
-class Mnt_poseScopeContextCmd(OpenMayaUI.MPxContextCommand):
-    kPluginCmdName = 'mnt_poseScopeContextCmd'
-
-    def __init__(self):
-        OpenMayaUI.MPxContextCommand.__init__(self)
-    
-    @classmethod
-    def creator(cls):
-        return cls()
-
-    def makeObj(self):
-        return Mnt_poseScopeContext()
-
-class Mnt_poseScopeContext(OpenMayaUI.MPxContext):
-    help_string = "Drag mouse to select points by encircling"
-    cursor_width = 16
-    cursor_height = 16
-    cursor_x_hot = 1
-    cursor_y_hot = 16
-
-    @classmethod
-    def creator(cls):
-        return Mnt_poseScopeContext(cls)
-
-    def __init__(self):
-        OpenMayaUI.MPxContext.__init__(self)
-
-        iconPath = cmds.getModulePath(moduleName = 'mnt_framework') + '/icons/mntShelf/'
-
-        self.fs_drawn = False
-        self.list_adjustment = 0
-        self.view = None
-        self.setTitleString('Marquee Tool')
-        self.setImage(iconPath + 'mnt_poseTool.png', OpenMayaUI.MPxContext.kImage1)
-
-        self.poseScopeShapePointsArray      = OpenMaya.MPointArray()
-        self.poseScopeShapeIndexArray       = OpenMaya.MUintArray()
-
-        self.oldOpacityValue = None
-        self.oldShape = None
-
-    #def stringClassName(self):
-    #    return 'Pose_Tool'
-    
-    def toolOnSetup(self, event):
-        self.setHelpString(Mnt_poseScopeContext.help_string)
-        poseScopeList = cmds.ls(typ = 'mnt_poseScope')
-        
-        for node in poseScopeList:
-            opacity = cmds.getAttr(node + '.opacity')
-            self.initialOpacities.append(opacity)
-            cmds.setAttr(node + '.opacity', 0.0)
-
-    def doPress( self, event, drawMgr, context ):
-        # Handle the mouse press event in VP2.0.
-        try:
-            if event.isModifierShift() or event.isModifierControl():
-                if event.isModifierShift():
-                    if event.isModifierControl():
-                        # both shift and control pressed, merge new selections
-                        self.list_adjustment = OpenMaya.MGlobal.kAddToList
-                    else:
-                        # shift only, xor new selections with previous ones
-                        self.list_adjustment = OpenMaya.MGlobal.kXORWithList
-
-                elif event.isModifierControl():
-                    # control only, remove new selections from the previous list
-                    self.list_adjustment = OpenMaya.MGlobal.kRemoveFromList
-            else:
-                self.list_adjustment = OpenMaya.MGlobal.kReplaceList
-
-            # Extract the event information
-            self.start = event.position
-        except:
-            pass
-
-    def doRelease( self, event, drawMgr, context ):
-        # Get the end position of the marquee
-        self.last = event.position
-
-        # Save the state of the current selections.  The "selectFromSceen"
-        # below will alter the active list, and we have to be able to put
-        # it back.
-        incoming_list = OpenMaya.MGlobal.getActiveSelectionList()
-        
-        MSelectionMask = OpenMaya.MSelectionMask()
-        MSelectionMask.setMask(OpenMaya.MSelectionMask.kSelectLocators)
-        MSelectionMask.addMask(OpenMaya.MSelectionMask.kSelectNurbsCurves )   
-
-        OpenMaya.MGlobal.setObjectSelectionMask(MSelectionMask)
-
-        # If we have a zero dimension box, just do a point pick
-        if math.fabs(self.start[0] - self.last[0]) < 2 and math.fabs(self.start[1] - self.last[1]) < 2:
-            # This will check to see if the active view is in wireframe or not.
-            selection_method = OpenMaya.MGlobal.selectionMethod()
-            try:
-                OpenMaya.MGlobal.selectFromScreen(self.last[0], self.last[1], listAdjustment = OpenMaya.MGlobal.kReplaceList, selectMethod = OpenMaya.MGlobal.kWireframeSelectMethod)
-            except:
-                pass
-        else:
-            # The Maya select tool goes to wireframe select when doing a marquee, so
-            # we will copy that behaviour.
-            # Select all the objects or components within the marquee.
-            OpenMaya.MGlobal.selectFromScreen(self.start[0], self.start[1], self.last[0], self.last[1], 
-                                              listAdjustment = OpenMaya.MGlobal.kReplaceList,
-                                              selectMethod = OpenMaya.MGlobal.kWireframeSelectMethod)
-
-        # Get the list of selected items
-        marquee_list = OpenMaya.MGlobal.getActiveSelectionList()
-
-        # Restore the active selection list to what it was before the "selectFromScreen"
-        OpenMaya.MGlobal.setActiveSelectionList(incoming_list, OpenMaya.MGlobal.kReplaceList)
-
-        # Update the selection list as indicated by the modifier keys.
-        OpenMaya.MGlobal.selectCommand(marquee_list, self.list_adjustment)
-
-    def doDrag(self, event, drawMgr, context):
-        # Get the marquee's new end position.
-        self.last = event.position
-
-        # Draw the marquee at its new position.
-        drawMgr.beginDrawable()
-        drawMgr.setColor(OpenMaya.MColor((1.0, 0.0, 0.5)))
-        drawMgr.setLineWidth(2)
-        drawMgr.line2d(OpenMaya.MPoint( (self.start[0], self.start[1])), OpenMaya.MPoint((self.last[0], self.start[1])))
-        drawMgr.line2d(OpenMaya.MPoint( (self.last[0], self.start[1])),  OpenMaya.MPoint((self.last[0], self.last[1])))
-        drawMgr.line2d(OpenMaya.MPoint( (self.last[0], self.last[1])),   OpenMaya.MPoint((self.start[0], self.last[1])))
-        drawMgr.line2d(OpenMaya.MPoint( (self.start[0], self.last[1])),  OpenMaya.MPoint((self.start[0], self.start[1])))
-        drawMgr.endDrawable()
-
-    def doPtrMoved(self, event, drawMgr, context):
-        MSelectionList = OpenMaya.MSelectionList()
-        shape = None
-        self.oldOpacityValue = 0.0
-
-        view = OpenMayaUI.M3dView.active3dView()
-        portWidth = view.portWidth()
-        portHeight = view.portHeight()
-                
-        panel               = cmds.getPanel(underPointer = True)
-        panelType           = cmds.getPanel(typeOf = panel)
-
-        if panelType == 'modelPanel':            
-            shapesUnderCursor   = cmds.hitTest(panel, event.position[0], portHeight - event.position[1])
-
-            if len(shapesUnderCursor) > 0:                          
-                shape = cmds.ls(shapesUnderCursor, flatten = True)[0]
-                MSelectionList.clear()
-                MSelectionList.add(shape)
-                self.shapeObj = MSelectionList.getDependNode(0)
-                shapeDNFn = OpenMaya.MFnDependencyNode(self.shapeObj)                        
-
-                if shapeDNFn.typeName == 'mnt_poseScope':
-                    if shape != self.oldShape:
-                        self.oldShape = shape
-                        self.poseScopeShapePointsArray.clear()
-                        self.poseScopeShapeIndexArray.clear()
-
-                        self.getInputFaces(shapeDNFn)
-
-                        self.rebuildBuffers()
-
-                        drawMgr.endDrawable()
-                    else:
-                        pass
-
-                    color =  shapeDNFn.findPlug('color', False).asMDataHandle().asFloat3()
-                    drawMgr.beginDrawable()
-                    drawMgr.setDepthPriority(0)
-                    drawMgr.setColor(OpenMaya.MColor((color[0], color[1], color[2], 0.2)))
-                    drawMgr.mesh(OpenMayaRender.MUIDrawManager.kTriangles, self.poseScopeShapePointsArray, None, None, self.poseScopeShapeIndexArray, None)
-                        
-        return
-
-    def getInputFaces(self, poseScopeNode):
-        inputMeshPlug   = poseScopeNode.findPlug('inputMesh', False)
-        connections   = inputMeshPlug.connectedTo(True, False)
-
-        for i in range(0, len(connections)):
-            node = connections[i].node()
-
-            if node.hasFn(OpenMaya.MFn.kMesh):
-                self.inputMeshFn             = OpenMaya.MFnMesh(node)
-                self.meshShapeNode = node
-                break
-
-        inputFaceComponentsPlug     = poseScopeNode.findPlug('inputFaceComponents', False)
-        try: 
-            inputFaceComponentsListObj  = inputFaceComponentsPlug.asMObject()
-            inputFaceComponentsListFn   = OpenMaya.MFnComponentListData(inputFaceComponentsListObj)
-            self.fComponent             = OpenMaya.MFnSingleIndexedComponent()
-            self.fComponent.create(OpenMaya.MFn.kMeshPolygonComponent)
-
-            for i in range(0, inputFaceComponentsListFn.length()):
-                inputFaceComponentsObj      = inputFaceComponentsListFn.get(i)
-                tmpSingleIndexedComponent = OpenMaya.MFnSingleIndexedComponent(inputFaceComponentsObj)
-                elements = tmpSingleIndexedComponent.getElements()
-                self.fComponent.addElements(elements)
-
-        except:
-            OpenMaya.MGlobal.displayWarning('No Input Face Components! Please add some.')
-
-        return
-        
-    def getWorldMatrix(self):
-        try:
-            inputMeshParent             = OpenMaya.MFnDagNode(self.meshShapeNode).parent(0)
-        except:
-            return
-
-        fnInputMeshParent           = OpenMaya.MFnDependencyNode(inputMeshParent)
-        inputMeshWorldMatrixAttr    = fnInputMeshParent.attribute('worldMatrix')
-        inputMeshWorldMatrixPlug    = OpenMaya.MPlug(inputMeshParent, inputMeshWorldMatrixAttr)
-        inputMeshWorldMatrixPlug    = inputMeshWorldMatrixPlug.elementByLogicalIndex(0)
-        inputMeshWorldMatrixObj     = inputMeshWorldMatrixPlug.asMObject()
-        inputMeshWorldMatrixData    = OpenMaya.MFnMatrixData(inputMeshWorldMatrixObj)
-        inputMeshWorldMatrix        = inputMeshWorldMatrixData.matrix()
-
-        MObjFn              = OpenMaya.MFnDagNode(self.shapeObj)
-        MObjParent          = MObjFn.parent(0)
-        fnMObjParent        = OpenMaya.MFnDependencyNode(MObjParent)
-        worldMatrixAttr     = fnMObjParent.attribute('worldMatrix')
-        matrixPlug          = OpenMaya.MPlug(MObjParent, worldMatrixAttr)
-        matrixPlug          = matrixPlug.elementByLogicalIndex(0)
-        worldMatrixObject   = matrixPlug.asMObject()
-        worldMatrixData     = OpenMaya.MFnMatrixData(worldMatrixObject)
-        worldMatrix         = worldMatrixData.matrix().inverse()
-
-        outputMatrix        = inputMeshWorldMatrix.__mul__(worldMatrix)
-        return outputMatrix
-
-    def rebuildBuffers(self):
-        matrix          = self.getWorldMatrix()
-
-        try:
-            facesSet            = self.fComponent.getElements()
-            inputMeshTriangles  = self.inputMeshFn.getTriangles()
-        except:
-            raise
-
-        for i in facesSet:
-            faceTriNb = inputMeshTriangles[0][i]
-    
-            for j in range(0, faceTriNb):
-                triVert = self.inputMeshFn.getPolygonTriangleVertices(i, j)
-                for k in triVert:
-                    point = self.inputMeshFn.getPoint(k)
-                    try:
-                        self.poseScopeShapePointsArray.append(point)  
-                    except:
-                        raise
-# _____________________________________________________
 
 def initializePlugin(obj):
     plugin = OpenMaya.MFnPlugin(obj, 'Florian Delarque', '1.5', 'Any')
@@ -1571,8 +1407,8 @@ def initializePlugin(obj):
         raise
 
     try:
-        #OpenMayaRender.MDrawRegistry.registerDrawOverrideCreator(Mnt_poseScopeNode.drawDbClassification, Mnt_poseScopeNode.drawRegistrantId, Mnt_poseScopeDrawOverride.creator)
         OpenMayaRender.MDrawRegistry.registerSubSceneOverrideCreator(Mnt_poseScopeNode.drawDbClassification, Mnt_poseScopeNode.drawRegistrantId, Mnt_poseScopeSubSceneOverride.creator)
+        #OpenMayaRender.MDrawRegistry.registerDrawOverrideCreator(Mnt_poseScopeNode.drawDbClassification, Mnt_poseScopeNode.drawRegistrantId, Mnt_poseScopeNodeDrawOverride.creator)
     except:
         OpenMaya.MGlobal.displayError('Failed to register DrawOverride\n')
         raise
@@ -1581,17 +1417,12 @@ def initializePlugin(obj):
         plugin.registerCommand(Mnt_CreatePoseScopeShapeCmd.kPluginCmdName, Mnt_CreatePoseScopeShapeCmd.creator)
         plugin.registerCommand(Mnt_mirrorPoseScopeCmd.kPluginCmdName, Mnt_mirrorPoseScopeCmd.creator)
         plugin.registerCommand(Mnt_TogglePoseScopeShapesVisibilityCmd.kPluginCmdName, Mnt_TogglePoseScopeShapesVisibilityCmd.creator)
+        plugin.registerCommand(Mnt_ToggleLegacyShapesCmd.kPluginCmdName, Mnt_ToggleLegacyShapesCmd.creator, Mnt_ToggleLegacyShapesCmd.createSyntax)
         plugin.registerCommand(Mnt_DeletePoseScopeCmd.kPluginCmdName, Mnt_DeletePoseScopeCmd.creator)
         plugin.registerCommand(Mnt_editPoseScopeComponentsCmd.kPluginCmdName, Mnt_editPoseScopeComponentsCmd.creator)
         plugin.registerCommand(Mnt_transfertPoseScopesCmd.kPluginCmdName, Mnt_transfertPoseScopesCmd.creator)
     except:
-        OpenMaya.MGlobal.displayError('Failed to register createPoseScopeShape command.\n')
-
-    try:
-        plugin.registerContextCommand(Mnt_poseScopeContextCmd.kPluginCmdName, Mnt_poseScopeContextCmd.creator)
-    except:
-        OpenMaya.MGlobal.displayError('Failed to register Mnt_poseScope context command.\n')
-        raise
+        OpenMaya.MGlobal.displayError('Failed to register poseScope commands.\n')
 
 def uninitializePlugin(obj):
     plugin = OpenMaya.MFnPlugin(obj)
@@ -1603,8 +1434,8 @@ def uninitializePlugin(obj):
         pass
 
     try:
-        #OpenMayaRender.MDrawRegistry.deregisterDrawOverrideCreator(Mnt_poseScopeNode.drawDbClassification, Mnt_poseScopeNode.drawRegistrantId)
         OpenMayaRender.MDrawRegistry.deregisterSubSceneOverrideCreator(Mnt_poseScopeNode.drawDbClassification, Mnt_poseScopeNode.drawRegistrantId)
+        #OpenMayaRender.MDrawRegistry.deregisterDrawOverrideCreator(Mnt_poseScopeNode.drawDbClassification, Mnt_poseScopeNode.drawRegistrantId)
     except:
         OpenMaya.MGlobal.displayError('Failed to deregister DrawOverride\n')
         pass 
@@ -1613,13 +1444,9 @@ def uninitializePlugin(obj):
         plugin.deregisterCommand(Mnt_CreatePoseScopeShapeCmd.kPluginCmdName)
         plugin.deregisterCommand(Mnt_mirrorPoseScopeCmd.kPluginCmdName)
         plugin.deregisterCommand(Mnt_TogglePoseScopeShapesVisibilityCmd.kPluginCmdName)
+        plugin.deregisterCommand(Mnt_ToggleLegacyShapesCmd.kPluginCmdName)
         plugin.deregisterCommand(Mnt_DeletePoseScopeCmd.kPluginCmdName)
         plugin.deregisterCommand(Mnt_editPoseScopeComponentsCmd.kPluginCmdName)
         plugin.deregisterCommand(Mnt_transfertPoseScopesCmd.kPluginCmdName)
     except:
-        OpenMaya.MGlobal.displayError('Failed to deregister createPoseScopeShape command.\n')
-
-    try:
-        plugin.deregisterContextCommand(Mnt_poseScopeContextCmd.kPluginCmdName)
-    except:
-        OpenMaya.MGlobal.displayError('Failed to deregister Mnt_poseScope context command.\n')
+        OpenMaya.MGlobal.displayError('Failed to deregister poseScope command.\n')
