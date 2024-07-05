@@ -1,12 +1,9 @@
-from ctypes import sizeof
 import math
-from tkinter.filedialog import Open
 import maya.cmds as cmds
 import maya.api.OpenMaya as OpenMaya
 import maya.api.OpenMayaUI as OpenMayaUI
 import maya.api.OpenMayaAnim as OpenMayaAnim
 import maya.api.OpenMayaRender as OpenMayaRender
-'''import maya.plugin.evaluator.CacheEvaluatorManager #To help use cached playback -> and I should not use it !'''
 
 maya_useNewAPI = True
 
@@ -14,9 +11,9 @@ class MyTextureManager(OpenMayaRender.MTextureManager):#A Faire quand une classe
     def __init__(self):
         pass
 
-class Mnt_locatorNode(OpenMayaUI.MPxLocatorNode):
+class Mnt_locatorNode(OpenMaya.MPxSurfaceShape):
     kPluginNodeName         = 'mnt_locator' #Name of the node.
-    id                      = OpenMaya.MTypeId( 0xDAE2 ) # A unique ID associated to this node type.
+    id                      = OpenMaya.MTypeId( 0xDAE3 ) # A unique ID associated to this node type.
     drawDbClassification    = "drawdb/geometry/Mnt_locatorNode"
     #drawDbClassification    = "drawdb/subscene/Mnt_locatorNode"
     drawRegistrantId        = "Mnt_locatorNodePlugin"
@@ -35,12 +32,15 @@ class Mnt_locatorNode(OpenMayaUI.MPxLocatorNode):
     dottedLine              = OpenMaya.MObject()
     dotsNumber              = OpenMaya.MObject()
     interactiveRefresh      = OpenMaya.MObject()
+    hilightAttr           = OpenMaya.MObject()
 
     isInteractive           = True
     doRefresh               = True
-
+    isHilighted             = False
+    size                    = 1.0
+    
     def __init__(self):
-        OpenMayaUI.MPxLocatorNode.__init__(self)
+        OpenMaya.MPxSurfaceShape.__init__(self)
         self.BBox = OpenMaya.MBoundingBox()
 
     @staticmethod
@@ -179,36 +179,51 @@ class Mnt_locatorNode(OpenMayaUI.MPxLocatorNode):
         numericAttributeFn.channelBox   = True
         numericAttributeFn.storable     = True
         numericAttributeFn.hidden       = False
-        numericAttributeFn.keyable = False        
+        numericAttributeFn.keyable      = False        
         Mnt_locatorNode.addAttribute(Mnt_locatorNode.xRayModeAttribute)
 
+        Mnt_locatorNode.hilightAttr     = numericAttributeFn.create('hilight', 'hilight', OpenMaya.MFnNumericData.kBoolean, False)
+        numericAttributeFn.writable     = True
+        numericAttributeFn.storable     = True
+        numericAttributeFn.hidden       = True
+        numericAttributeFn.keyable      = False        
+        numericAttributeFn.connectable  = False
+        Mnt_locatorNode.addAttribute(Mnt_locatorNode.hilightAttr)
 
     def isBounded(self):
         return True
 
     def boundingBox(self):
+        self.BBox.clear()
+        self.BBox.expand(OpenMaya.MPoint((-self.size/2, -self.size/2, -self.size/2)))
+        self.BBox.expand(OpenMaya.MPoint((self.size/2, self.size/2, self.size/2)))
         return self.BBox
+    
+    def getShapeSelectionMask(self):  
+        selType = OpenMaya.MSelectionMask.kSelectLocators
+        return OpenMaya.MSelectionMask(selType)
 
-    def compute(self, plug, data):
+    def compute(self, plug, dataBlock):        
         return
 
     def setDependentsDirty(self, plug, plugArray):
-        '''thisNodeName = OpenMaya.MFnDependencyNode(self.thisMObject()).name()
+        if plug.attribute() == Mnt_locatorNode.sizeAttribute:
+            self.doRefresh = True
 
-        if plug.attribute() == Mnt_locatorNode.iconType:
-            iconMainAxisAttr = OpenMaya.MFnAttribute(Mnt_locatorNode.iconMainAxis)  
-        
-        if plug.attribute() == Mnt_locatorNode.interactiveRefresh:
-            if plug.asBool() == False:
-                self.isInteractive = True
-            else:
-                self.isInteractive = False
-        
-        if plug.name() == thisNodeName + '.localPositionX' or plug.name() == thisNodeName + '.localPositionY' or plug.name() == thisNodeName + '.localPositionZ':
-            print('TEST')'''
+        return
 
     def postConstructor(self):
         return
+
+# Needed for registtering the node shape
+class Mnt_locatorNodeUI(OpenMayaUI.MPxSurfaceShapeUI):
+    @staticmethod
+    def creator():
+        return Mnt_locatorNodeUI()
+
+    def __init__(self):
+        OpenMayaUI.MPxSurfaceShapeUI.__init__(self)
+# ______________________________________
         
 # MPxDrawOverride implementation
 class Mnt_locatorNodeData(OpenMaya.MUserData):
@@ -229,16 +244,15 @@ class Mnt_locatorNodeDrawOverride(OpenMayaRender.MPxDrawOverride):
 
         self.pointsArray    = OpenMaya.MPointArray()
         self.indicesArray   = OpenMaya.MUintArray()
-        self.MObj               = obj
+        self.MObj           = obj
         self.node           = OpenMaya.MFnDependencyNode(obj)
-        self.userNode       = OpenMaya.MFnDependencyNode(obj).userNode()
+        self.userNode       = self.node.userNode()
         self.objPath        = OpenMaya.MDagPath.getAPathTo(obj)
  
     def createCircle3DBuffer(self, inRadius, inLocalPosition, inDirection):
         self.clearBuffers()
         posOutArray = []
         posInArray  = []
-        self.userNode.BBox.clear()
 
         for i in range(0,33):
             u = float(i)/32
@@ -264,7 +278,6 @@ class Mnt_locatorNodeDrawOverride(OpenMayaRender.MPxDrawOverride):
             self.pointsArray.append(posInArray[i + 1])
             self.pointsArray.append(posInArray[i])
             self.pointsArray.append(posOutArray[i])
-            self.userNode.BBox.expand(posOutArray[i])
 
         return
 
@@ -292,31 +305,36 @@ class Mnt_locatorNodeDrawOverride(OpenMayaRender.MPxDrawOverride):
 
     def manageShapeColor(self):
         # Manages color from shape state.
+        isHilighted     = self.userNode.isHilighted
         status          = OpenMayaUI.M3dView.displayStatus(self.objPath)
         transformNode   = self.getTransformNode(self.MObj)
         color           = self.node.findPlug('color', False).asMDataHandle().asFloat3()
         opacity         = self.node.findPlug('opacity', False).asFloat()
+        hilightPlug     = self.node.findPlug('hilight', False)
         
         if status == OpenMayaUI.M3dView.kLead:
             if self.getHighlightState(transformNode[0]) == True:
                 self.color = OpenMaya.MColor((1.0, 0.7, 0.2, 1.0))
             else:
                 self.color = OpenMaya.MColor((1.0, 0.2, 0.2, opacity))
-
         elif status == OpenMayaUI.M3dView.kActive:
             if self.getHighlightState(transformNode[0]) == True:
                 self.color = OpenMaya.MColor((1.0, 0.35, 0.2, opacity))
             else:
                 self.color = OpenMaya.MColor((1.0, 0.2, 0.2, opacity))
-
         elif status == OpenMayaUI.M3dView.kActiveAffected:
             self.color = OpenMaya.MColor((1.0, 0.2, 0.2, opacity))
+            '''elif status == OpenMayaUI.M3dView.kDormant:
+            self.color = OpenMaya.MColor((color[0], color[1], color[2], opacity))'''
 
-        elif status == OpenMayaUI.M3dView.kDormant:
-            self.color = OpenMaya.MColor((color[0], color[1], color[2], opacity))
-
+        elif hilightPlug.asBool() == True:
+            self.color = OpenMaya.MColor((0.5, 1.0, 0.2, 1.0))
+            '''self.color = OpenMaya.MColor((0.3 + color[0], 0.3 + color[1], 0.3 + color[2], opacity))'''
+            '''hilightPlug.setBool(True)'''
         else:
-            return
+            self.color = OpenMaya.MColor((color[0], color[1], color[2], opacity))
+        
+        return
         # _______________________________
         
     def supportedDrawAPIs(self):
@@ -338,20 +356,24 @@ class Mnt_locatorNodeDrawOverride(OpenMayaRender.MPxDrawOverride):
 
         typeList        = ['Bone', 'Circle', 'Square', 'Skull', 'Pelvis', 'RibCage', 'Sphere', 'Disc', 'circle3D']
         statutColorList = ['Yellow' , 'Red', 'Blue']
-           
+
         MSelList = OpenMaya.MSelectionList()
         MSelList.add(objPath)
         MObj = MSelList.getDependNode(0)
 
         size                    = OpenMaya.MFnDependencyNode(MObj).findPlug('size', False).asFloat()
+
+        if self.userNode.doRefresh == True:
+            self.userNode.size = size
+            self.userNode.boundingBox()
+            self.userNode.doRefresh == False
+
         isAreaVisible           = OpenMaya.MFnDependencyNode(MObj).findPlug('area_Visibility', False).asBool()
         iconType                = OpenMaya.MFnDependencyNode(MObj).findPlug('iconType', False).asInt()
         iconMainAxis            = OpenMaya.MFnDependencyNode(MObj).findPlug('iconMainAxis', False).asInt()
-        localPositionX          = OpenMaya.MFnDependencyNode(MObj).findPlug('localPositionX', False).asFloat()
-        localPositionY          = OpenMaya.MFnDependencyNode(MObj).findPlug('localPositionY', False).asFloat()
-        localPositionZ          = OpenMaya.MFnDependencyNode(MObj).findPlug('localPositionZ', False).asFloat()
-        #color                   = OpenMaya.MFnDependencyNode(MObj).findPlug('color', False).asMDataHandle().asFloat3()
-        #opacity                 = OpenMaya.MFnDependencyNode(MObj).findPlug('opacity', False).asFloat()
+        localPositionX          = 0.0
+        localPositionY          = 0.0
+        localPositionZ          = 0.0
         label                   = OpenMaya.MFnDependencyNode(MObj).findPlug('label', False).asString()
         data.hierarchicalLink   = OpenMaya.MFnDependencyNode(MObj).findPlug('show_hierarchical_links', False).asBool()
         data.lineWidth          = OpenMaya.MFnDependencyNode(MObj).findPlug('line_width', False).asFloat()
@@ -381,14 +403,9 @@ class Mnt_locatorNodeDrawOverride(OpenMayaRender.MPxDrawOverride):
         if MFnDependencyParentNode.name() != 'world':
             try:
                 MFnDagParent = OpenMaya.MFnDagNode(MObjParentNode)
-                parentLocalMatrix   = MFnDagParent.transformationMatrix()    
                 parentShapePath     = MFnDagParent.getPath().extendToShape()
-
                 MSelList.add(parentShapePath)
-                MObjParentShape = MSelList.getDependNode(0)
-                MFnDependencyNodeParentShape = OpenMaya.MFnDependencyNode(MObjParentShape)
 
-                '''if MFnDependencyNodeParentShape.typeName == 'mnt_locator':'''
                 # Gets Local matrix
                 localMatrix = MFnDagTransNode.transformationMatrix()
                 # _________________
@@ -444,11 +461,13 @@ class Mnt_locatorNodeDrawOverride(OpenMayaRender.MPxDrawOverride):
             textureD        = texture.textureDescription()
         # __________________
 
-        if iconType >= 6 or label != '':
-            self.manageShapeColor()
+        '''if iconType >= 6 or label != '':'''
+        self.manageShapeColor()
         
         if iconType == 8:
-            self.createCircle3DBuffer(size/2, (localPositionX, localPositionY, localPositionZ), iconMainAxis)
+            if self.userNode.doRefresh == True:
+                self.createCircle3DBuffer(size/2, (localPositionX, localPositionY, localPositionZ), iconMainAxis)
+                self.userNode.doRefresh == False
 
         view                = OpenMayaUI.M3dView.active3dView()
         objWorldMatrix      = objPath.exclusiveMatrix()
@@ -502,24 +521,16 @@ class Mnt_locatorNodeDrawOverride(OpenMayaRender.MPxDrawOverride):
         data.iconType       = iconType
         data.localPosition  = OpenMaya.MPoint(localPositionX, localPositionY, localPositionZ)
         data.label          = label
-        #data.interactiveRefresh = OpenMaya.MFnDependencyNode(MObj).findPlug('interactiveRefresh', False).asBool()
         
         return data
 
     def hasUIDrawables(self):
         return True
  
-    def addUIDrawables(self, objPath, drawManager, frameContext, data): 
+    def addUIDrawables(self, objPath, drawManager, frameContext, data):
         locatordata = data
-        status = OpenMayaUI.M3dView.displayStatus(objPath)
 
         if not isinstance(locatordata, Mnt_locatorNodeData):
-            return
-
-        elif OpenMayaAnim.MAnimControl.isPlaying() == True:
-            return
-            
-        elif OpenMayaRender.MFrameContext.inUserInteraction() == True and self.interactiveRefresh == False:
             return
 
         drawManager.beginDrawable(OpenMayaRender.MUIDrawManager.kSelectable)
@@ -535,22 +546,17 @@ class Mnt_locatorNodeDrawOverride(OpenMayaRender.MPxDrawOverride):
             drawManager.endDrawInXray()
 
             if data.label != '':
-                drawManager.setColor(self.color)      
+                drawManager.setColor(OpenMaya.MColor((0.7, 0.7, 0.7, 1.0)))      
                 drawManager.setFontSize(11)      
                 drawManager.text2d(OpenMaya.MPoint(data.screenPos[0] + 16, data.screenPos[1]), data.label, alignment = OpenMayaRender.MUIDrawManager.kLeft)
 
         if data.iconType == 6:
             drawManager.setColor(self.color)        
-            drawManager.sphere(data.localPosition, data.size, 16, 8, True)
-            self.userNode.BBox.clear()
+            drawManager.sphere(data.localPosition, 0.5 * data.size, 16, 8, True)
 
         if data.iconType == 7:
             drawManager.setColor(self.color)        
-            drawManager.circle(data.localPosition, data.upVector, data.size, 32, True)
-            # Bounding box update test
-            self.userNode.BBox.clear()
-            self.userNode.BBox.expand(OpenMaya.MPoint((-data.size, -data.size, -data.size)))
-            self.userNode.BBox.expand(OpenMaya.MPoint((data.size, data.size, data.size)))
+            drawManager.circle(data.localPosition, data.upVector, 0.5 * data.size, 32, True)
 
         if data.iconType == 8:
             drawManager.setColor(self.color)  
@@ -576,7 +582,6 @@ class Mnt_locatorNodeDrawOverride(OpenMayaRender.MPxDrawOverride):
 # MPxSubSceneOverride implementation
 class Mnt_locatorSubSceneOverride(OpenMayaRender.MPxSubSceneOverride):
     typeList        = ['Bone', 'Circle', 'Square', 'Skull', 'Pelvis', 'RibCage', 'Sphere', 'Disc', 'circle3D']
-    #statutColorList = ['Yellow' , 'Red', 'Blue']
 
     class textureManagerClass(OpenMayaRender.MTextureManager):
         def __init__(self):
@@ -594,13 +599,17 @@ class Mnt_locatorSubSceneOverride(OpenMayaRender.MPxSubSceneOverride):
         self.objPath            = OpenMaya.MDagPath.getAPathTo(obj)
         self.userNode           = self.node.userNode()
         self.size               = 1.0
-        self.color              = None
+        self.color              = OpenMaya.MColor()
         self.iconType           = None
         self.upVector           = OpenMaya.MVector()
         self.showHierarchyLinks = False
         self.positionsBuffer    = OpenMaya.MPointArray()
         self.indicesArray       = OpenMaya.MUintArray()
         self.linePointsArray    = OpenMaya.MPointArray()
+        
+        transformDagNode    = OpenMaya.MFnDagNode(self.MObj)
+        transformObj        = transformDagNode.parent(0)
+        self.transformDnFn  = OpenMaya.MFnDependencyNode(transformObj)
 
     def getTransformNode(self, obj):
         # Method to help get shape parent transform.
@@ -622,46 +631,93 @@ class Mnt_locatorSubSceneOverride(OpenMayaRender.MPxSubSceneOverride):
 
     def manageShapeColor(self):
         # Manages color from shape state.
+        isHilighted     = self.userNode.isHilighted
         status          = OpenMayaUI.M3dView.displayStatus(self.objPath)
         transformNode   = self.getTransformNode(self.MObj)
         color           = self.node.findPlug('color', False).asMDataHandle().asFloat3()
         opacity         = self.node.findPlug('opacity', False).asFloat()
+        hilightPlug     = self.node.findPlug('hilight', False)
         
         if status == OpenMayaUI.M3dView.kLead:
             if self.getHighlightState(transformNode[0]) == True:
                 self.color = OpenMaya.MColor((1.0, 0.7, 0.2, 1.0))
             else:
                 self.color = OpenMaya.MColor((1.0, 0.2, 0.2, opacity))
-
         elif status == OpenMayaUI.M3dView.kActive:
             if self.getHighlightState(transformNode[0]) == True:
                 self.color = OpenMaya.MColor((1.0, 0.35, 0.2, opacity))
             else:
                 self.color = OpenMaya.MColor((1.0, 0.2, 0.2, opacity))
-
         elif status == OpenMayaUI.M3dView.kActiveAffected:
             self.color = OpenMaya.MColor((1.0, 0.2, 0.2, opacity))
+            '''elif status == OpenMayaUI.M3dView.kDormant:
+            self.color = OpenMaya.MColor((color[0], color[1], color[2], opacity))'''
 
-        elif status == OpenMayaUI.M3dView.kDormant:
-            self.color = OpenMaya.MColor((color[0], color[1], color[2], opacity))
-
+        elif hilightPlug.asBool() == True:
+            self.color = OpenMaya.MColor((0.5, 1.0, 0.2, 1.0))
+            '''self.color = OpenMaya.MColor((0.3 + color[0], 0.3 + color[1], 0.3 + color[2], opacity))'''
+            '''hilightPlug.setBool(True)'''
         else:
-            return
-        # _______________________________
+            self.color = OpenMaya.MColor((color[0], color[1], color[2], opacity))
         
+        return
+        # _______________________________
+
+    def createHierarchyLinkBuffer(self):
+        transformNode           = self.getTransformNode(self.MObj)
+        transformDagNode  = OpenMaya.MFnDagNode(transformNode[1])
+        transformNodeDNFn = OpenMaya.MFnDependencyNode(transformNode[1])
+        parentTransformNode     = transformDagNode.parent(0)
+        parentTransformNodeDnFn = OpenMaya.MFnDependencyNode(parentTransformNode)
+
+        if parentTransformNodeDnFn.name() != 'world':
+            # Gets Local matrix
+            localMatrix = transformDagNode.transformationMatrix()
+            # _________________
+
+            # Gets Offset Matrix
+            offsetMatrixAttr      = transformNodeDNFn.attribute('offsetParentMatrix')
+            offsetMatrixPlug      = OpenMaya.MPlug(transformNode[1], offsetMatrixAttr)
+            offsetMatrixPlugObj   = offsetMatrixPlug.asMObject()
+            offsetMatrixData      = OpenMaya.MFnMatrixData(offsetMatrixPlugObj)
+            offsetMatrix          = offsetMatrixData.matrix()
+            # ________________________
+
+            # Calculates final matrix
+            outputMatrix = localMatrix.__mul__(offsetMatrix).inverse()
+            # _______________________
+                    
+            # Adds position to node data
+            if self.dottedLine == False:
+                self.linePointsArray.append(OpenMaya.MPoint(0,0,0))
+                self.linePointsArray.append(OpenMaya.MPoint(outputMatrix[12], outputMatrix[13], outputMatrix[14]))
+            else:
+                dotsNumber = OpenMaya.MFnDependencyNode(self.MObj).findPlug('dots_number', False).asInt()
+                for i in range(0, 2 * dotsNumber):
+                    u = float(i)/(2 * dotsNumber)
+                    point = OpenMaya.MPoint(u * outputMatrix[12], u * outputMatrix[13], u * outputMatrix[14])
+                    self.linePointsArray.append(point)
+            # __________________________
+        return
+    
     def requiresUpdate(self, container, frameContext):
-        if self.node.findPlug('interactiveRefresh', False).asBool() == True:
-            return True
-        elif OpenMayaRender.MFrameContext.inUserInteraction() == True or OpenMayaAnim.MAnimControl.isPlaying() == True:
+        self.iconType           = self.node.findPlug('iconType', False).asInt()
+        self.xRayMode           = self.node.findPlug('xRayMode', False).asBool()
+        self.localPos           = (0.0, 0.0, 0.0)
+        self.label              = self.node.findPlug('label', False).asString()
+
+        if OpenMayaAnim.MAnimControl.isPlaying() == True:
+            return False
+        elif frameContext.inUserInteraction() == True and self.node.findPlug('interactiveRefresh', False).asBool() == False:
             self.linePointsArray.clear()
+            return False
+        elif self.objPath.isVisible() == False:
             return False
         else:
             return True
 
-        #return True
-
     def update(self, container, frameContext):
-        self.localPos           = self.node.findPlug('localPosition', False).asMDataHandle().asDouble3()
+        #self.localPos           = self.node.findPlug('localPosition', False).asMDataHandle().asDouble3()
         self.size               = self.node.findPlug('size', False).asFloat()
         self.iconType           = self.node.findPlug('iconType', False).asInt()
         self.iconMainAxis       = self.node.findPlug('iconMainAxis', False).asInt()
@@ -672,6 +728,10 @@ class Mnt_locatorSubSceneOverride(OpenMayaRender.MPxSubSceneOverride):
         self.lineWidth          = self.node.findPlug('line_width', False).asInt()
         self.lineColor          = self.node.findPlug('line_color', False).asMDataHandle().asFloat3()
 
+        transformDagNode    = OpenMaya.MFnDagNode(self.MObj)
+        transformObj        = transformDagNode.parent(0)
+        self.transformDnFn  = OpenMaya.MFnDependencyNode(transformObj)
+
         if self.iconMainAxis == 0:
             self.upVector = OpenMaya.MVector(1, 0, 0)
         elif self.iconMainAxis == 1:
@@ -680,55 +740,10 @@ class Mnt_locatorSubSceneOverride(OpenMayaRender.MPxSubSceneOverride):
             self.upVector = OpenMaya.MVector(0, 0, 1)
 
         # Manages hierarchy links display
-        transformNode           = self.getTransformNode(self.MObj)
-        parentTransformDagNode  = OpenMaya.MFnDagNode(transformNode[1])
-        parentTransformNode     = parentTransformDagNode.parent(0)
-        parentTransformNodeDnFn = OpenMaya.MFnDependencyNode(parentTransformNode)
-
-        MSelList = OpenMaya.MSelectionList()
-        MSelList.clear()
         self.linePointsArray.clear()
 
         if self.showHierarchyLinks == True:
-            if parentTransformNodeDnFn.name() != 'world':
-                try:
-                    MFnDagParent = OpenMaya.MFnDagNode(parentTransformNode)
-                    parentLocalMatrix   = MFnDagParent.transformationMatrix()    
-                    parentShapePath     = MFnDagParent.getPath().extendToShape()
-
-                    MSelList.add(parentShapePath)
-                    MObjParentShape = MSelList.getDependNode(0)
-                    MFnDependencyNodeParentShape = OpenMaya.MFnDependencyNode(MObjParentShape)
-
-                    # Gets Local matrix
-                    localMatrix = parentTransformDagNode.transformationMatrix()
-                    # _________________
-
-                    # Gets Offset Matrix
-                    offsetMatrixAttr      = parentTransformNodeDnFn.attribute('offsetParentMatrix')
-                    offsetMatrixPlug      = OpenMaya.MPlug(parentTransformNode, offsetMatrixAttr)
-                    offsetMatrixPlugObj   = offsetMatrixPlug.asMObject()
-                    offsetMatrixData      = OpenMaya.MFnMatrixData(offsetMatrixPlugObj)
-                    offsetMatrix          = offsetMatrixData.matrix()
-                    # ________________________
-
-                    # Calculates final matrix
-                    outputMatrix = localMatrix.__mul__(offsetMatrix).inverse()
-                    # _______________________
-                    
-                    # Adds position to node data
-                    if self.dottedLine == False:
-                        self.linePointsArray.append(OpenMaya.MPoint(0,0,0))
-                        self.linePointsArray.append(OpenMaya.MPoint(outputMatrix[12], outputMatrix[13], outputMatrix[14]))
-                    else:
-                        dotsNumber = OpenMaya.MFnDependencyNode(self.MObj).findPlug('dots_number', False).asInt()
-                        for i in range(0, 2 * dotsNumber):
-                            u = float(i)/(2 * dotsNumber)
-                            point = OpenMaya.MPoint(u * outputMatrix[12], u * outputMatrix[13], u * outputMatrix[14])
-                            self.linePointsArray.append(point)
-                    # __________________________
-                except:
-                    pass
+            self.createHierarchyLinkBuffer()
         else:
             pass
         # _______________________________
@@ -770,12 +785,13 @@ class Mnt_locatorSubSceneOverride(OpenMayaRender.MPxSubSceneOverride):
             # _______________________
 
             # Gets final shape world matrix
-            localMatrix = OpenMaya.MMatrix(((1, 0, 0,0),\
+            '''localMatrix = OpenMaya.MMatrix(((1, 0, 0,0),\
                                             (0, 1, 0,0),\
                                             (0, 0, 1,0),\
                                             (self.localPos[0], self.localPos[1], self.localPos[2], 1)))
 
-            shapeMatrix = localMatrix.__mul__(objWorldMatrix)
+            shapeMatrix = localMatrix.__mul__(objWorldMatrix)'''
+            shapeMatrix = objWorldMatrix
             # _____________________________
 
             # Create a factor to adjust size
@@ -793,12 +809,13 @@ class Mnt_locatorSubSceneOverride(OpenMayaRender.MPxSubSceneOverride):
                                 (self.screenSize / 28) / worldScale[2] *  factor]  
             # _____________________________________
 
-        #if self.iconType >= 6 or self.label != '':
         if self.iconType >= 6:
             self.manageShapeColor()
 
         if self.iconType == 8:
-            self.rebuildGeometryBuffers()
+            if self.userNode.doRefresh == True:
+                self.rebuildGeometryBuffers()
+                self.userNode.doRefresh = False
         else:
             self.clearGeometryBuffers()
 
@@ -870,11 +887,21 @@ class Mnt_locatorSubSceneOverride(OpenMayaRender.MPxSubSceneOverride):
 
         if OpenMayaAnim.MAnimControl.isPlaying() == True:
             return
-        elif OpenMayaRender.MFrameContext.inUserInteraction() == True and self.userNode.isInteractive == False:
+        elif frameContext.inUserInteraction() == True and self.userNode.isInteractive == False:
+            return
+        elif self.objPath.isVisible() == False:
             return
         else:
             pass
+
         
+        parentMatrixInverse = self.objPath.inclusiveMatrixInverse()
+        camera = OpenMayaUI.M3dView.active3dView().getCamera()
+        cameraMatrix = camera.inclusiveMatrix()
+        upVect = OpenMaya.MVector(10000000, 1.0, 1000000)
+        #upVect = OpenMaya.MVector(upVect[0], upVect[1], 1.0)
+        #upVect = OpenMaya.MVector(matrix[4], matrix[5], matrix[6])
+
         drawManager.beginDrawable(OpenMayaRender.MUIDrawManager.kSelectable)
         
         if self.xRayMode == True:
@@ -889,7 +916,7 @@ class Mnt_locatorSubSceneOverride(OpenMayaRender.MPxSubSceneOverride):
 
             drawManager.beginDrawInXray()
             drawManager.setTexture(self.texture)
-            drawManager.rect2d(OpenMaya.MPoint((self.screenPos[0], self.screenPos[1])), OpenMaya.MVector(0.0, 1.0), self.screenSize, self.screenSize, True)
+            drawManager.rect2d(OpenMaya.MPoint((self.screenPos[0], self.screenPos[1], 0.1, 1.0)).__mul__(parentMatrixInverse), upVect, self.screenSize, self.screenSize, True)
             drawManager.endDrawInXray()
 
         if self.iconType == 6:
@@ -942,7 +969,7 @@ class Mnt_locatorSubSceneOverride(OpenMayaRender.MPxSubSceneOverride):
 
 class Mnt_characterInfoNode(OpenMayaUI.MPxLocatorNode):
     kPluginNodeName         = 'mnt_characterInfo'
-    id                      = OpenMaya.MTypeId(0xDAE8)
+    id                      = OpenMaya.MTypeId(0xDAE4)
     drawDbClassification    = "drawdb/geometry/Mnt_characterInfoNode"
     drawRegistrantId        = "Mnt_CharacterInfoPlugin"
     iconFolder              = cmds.internalVar(userScriptDir = True) + 'cr_Tools/cr_Tools_Data/icons/'
@@ -1176,7 +1203,8 @@ def initializePlugin(obj):
     plugin = OpenMaya.MFnPlugin(obj, "Florian Delarque", "2.0", "Any")
  
     try:
-        plugin.registerNode(Mnt_locatorNode.kPluginNodeName, Mnt_locatorNode.id, Mnt_locatorNode.creator, Mnt_locatorNode.initialize, OpenMaya.MPxNode.kLocatorNode, Mnt_locatorNode.drawDbClassification)
+        #plugin.registerNode(Mnt_locatorNode.kPluginNodeName, Mnt_locatorNode.id, Mnt_locatorNode.creator, Mnt_locatorNode.initialize, OpenMaya.MPxNode.kLocatorNode, Mnt_locatorNode.drawDbClassification)
+        plugin.registerShape(Mnt_locatorNode.kPluginNodeName, Mnt_locatorNode.id, Mnt_locatorNode.creator, Mnt_locatorNode.initialize, Mnt_locatorNodeUI.creator, Mnt_locatorNode.drawDbClassification)
         plugin.registerNode(Mnt_characterInfoNode.kPluginNodeName, Mnt_characterInfoNode.id, Mnt_characterInfoNode.creator, Mnt_characterInfoNode.initialize, OpenMaya.MPxNode.kLocatorNode, Mnt_characterInfoNode.drawDbClassification)
     except:
         OpenMaya.MGlobal.displayError("Failed to register node\n")
