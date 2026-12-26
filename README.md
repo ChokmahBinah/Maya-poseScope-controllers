@@ -13,6 +13,8 @@ Install:
 
 Once installed you should see a mnt_Posescope shelf.
 The first shelf button will open a window to help you build on surface controllers (posescopes).
+
+
 <img width="710" height="944" alt="image" src="https://github.com/user-attachments/assets/bd557973-ae8a-4219-b1f3-a1719072cceb" />
 
 I'll try to create a help document as soon as possible ^^
